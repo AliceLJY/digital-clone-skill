@@ -30,8 +30,6 @@ import { sanitizeSensitiveText } from "../src/sanitize.js";
 import { SHOULD_KEEP, SHOULD_REDACT, sampleHolds, summarizeAdversarial } from "./adversarial-samples.js";
 
 const KNOWN_GAPS = new Set<string>([
-  // 银行卡：该打没打（2）
-  "card-r12", "card-r13",
   // 手机号：不该打被打（1）
   "phone-k14",
   // 中文地址：该打没打（2）

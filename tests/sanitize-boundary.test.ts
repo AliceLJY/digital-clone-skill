@@ -532,6 +532,25 @@ describe("round 3: more phone separators", () => {
   });
 });
 
+describe("round 3: cards split by double spaces or dots", () => {
+  test.each([
+    ["double spaces", "card 4242  4242  4242  4242", "card [CARD_REDACTED]"],
+    ["triple spaces", "卡号 4242   4242   4242   4242 有效期", "卡号 [CARD_REDACTED] 有效期"],
+    ["dots", "card 4242.4242.4242.4242", "card [CARD_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["dots that fail Luhn", "4242.4242.4242.4241"],
+    ["a number before the dots", "1.4242.4242.4242.4242"],
+    ["another group after the double spaces", "4242  4242  4242  4242  9999"],
+    ["mixed separators", "4242 4242  4242  4242"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],

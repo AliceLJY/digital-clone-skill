@@ -543,6 +543,15 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     replacement: "[CARD_REDACTED]",
     redact: (match) => redactCardRun(match),
   },
+  // Bank card in groups of four split by the same wider separator every time:
+  // two or three spaces, or a dot ("4242  4242  4242  4242", "4242.4242.4242.4242").
+  // Only a whole card on its own (4-4-4-4, the last group may run to 7 digits,
+  // or a fifth group of 1-3); no other number right before or after.
+  {
+    regex: new RegExp(`(?<![0-9\\uFF10-\\uFF19][ \\t.\\-]{0,3})${D}{4}([ \\t]{2,3}|\\.)${D}{4}\\1${D}{4}\\1${D}{4,7}(?:\\1${D}{1,3})?(?![ \\t.\\-]{0,3}[0-9\\uFF10-\\uFF19])`, "g"),
+    replacement: "[CARD_REDACTED]",
+    redact: (match) => (isLuhnCardNumber(match.replace(/[^0-9\uFF10-\uFF19]/g, "")) ? "[CARD_REDACTED]" : null),
+  },
   // Mainland mobile: optional +86 / 0086 / bare 86 prefix, then 11 digits written
   // together (anywhere, a column of phone numbers included), or with one
   // line break inside (but not inside a column of numbers), or 3-4-4 split by dashes (also fullwidth) or dots,
