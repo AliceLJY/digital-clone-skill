@@ -608,6 +608,23 @@ describe("round 3: more password forms", () => {
   });
 });
 
+describe("round 3: api key with only a space or 是", () => {
+  test.each([
+    ["是 in between", `api key 是 ${A("EXAMPLE", "KEY", "0000000000")}`, "[SECRET_REDACTED]"],
+    ["an upper-case value with no digit", `apikey ${A("EXAMPLE", "KEY_NO_DIGITS")}`, "[SECRET_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a short word with a year", "the api key rotation2024 policy"],
+    ["a short setting name", "api key v2-settings page"],
+    ["a long lower-case word", "api key internationalization"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],

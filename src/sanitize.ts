@@ -505,11 +505,17 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     regex: /\b(?:[Pp]ass(?:word|wd|code)|PASS(?:WORD|WD|CODE))\b[ \t]+(?=[^\s"'`,;[\]]*\d)(?=[^\s"'`,;[\]]*[a-z])(?=[^\s"'`,;[\]]*[A-Z])[^\s"'`,;[\]]{8,}/g,
     replacement: "[SECRET_REDACTED]",
   },
-  // "apikey VALUE" / "api key VALUE" with only a space in between: the value
-  // must contain a digit so "api key settings" is left alone.
+  // "apikey VALUE" / "api key VALUE" / "api key 是 VALUE" with only a space
+  // or 是/为 in between: the value must have 13+ characters and a digit, or be
+  // 16+ upper-case letters and underscores, so "api key settings",
+  // "the api key rotation2024 policy" and "api key v2-settings" are left alone.
   {
-    regex: /\bapi[ _-]?key\b[ \t]+(?=[^\s"'`,;[\]]*\d)[^\s"'`,;[\]]{8,}/gi,
+    regex: /\bapi[ _-]?key\b(?:[ \t]*(?:是|为|為)[ \t]*|[ \t]+)([^\s"'`,;[\]（(]{13,})/gi,
     replacement: "[SECRET_REDACTED]",
+    redact: (_match, groups) => {
+      const value = groups[0];
+      return /\d/.test(value) || /^[A-Z_]{16,}$/.test(value) ? "[SECRET_REDACTED]" : null;
+    },
   },
   // 密码：VALUE / 密码是 VALUE / 口令为 VALUE / 密碼為 VALUE / 密码 VALUE.
   // Only a concrete value is redacted. A value is concrete when it is a run

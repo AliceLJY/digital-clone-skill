@@ -36,10 +36,6 @@ const KNOWN_GAPS = new Set<string>([
   "cn-addr-r25", "cn-addr-r26",
   // 密码：不该打被打（1）
   "password-k11",
-  // 密钥：该打没打（2）
-  "key-r15", "key-r16",
-  // 密钥：不该打被打（2）
-  "key-k04", "key-k05",
   // 英文地址：该打没打（12）
   "en-addr-r14", "en-addr-r16", "en-addr-r17", "en-addr-r19", "en-addr-r20", "en-addr-r21",
   "en-addr-r22", "en-addr-r23", "en-addr-r24", "en-addr-r25", "en-addr-r26", "en-addr-r27",
