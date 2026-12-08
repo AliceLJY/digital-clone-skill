@@ -120,7 +120,7 @@ Set `CLONE_WORKSPACE` to pin the workspace to a fixed path shared between CLI an
 - `refine` moves to `.stale/` the files it wrote last time that this run does not rewrite. Files in `refined/` that are not on its list are left in place and named.
 - `refine` with no `raw/` exits non-zero and leaves `refined/` as it is; it says that what `refined/` holds is from an earlier refine.
 - `readiness` counts each distinct text once, so copies of one entry are not more corpus. English topic keywords match whole words only.
-- When the workspace is also the `articles` folder, `ingest` leaves out the tool's own `corpus-readiness-report.md`, `test-cases.md` and `deploy-guide.md`.
+- When the workspace is also the `articles` folder (however the two paths are written: a symlink, `..`, or different letter case on a case-insensitive disk), `ingest` leaves out the tool's own `corpus-readiness-report.md`, `test-cases.md` and `deploy-guide.md`.
 - `verify-template` will not replace an existing `test-cases.md` (it may hold your scores); add `--force` to replace it.
 - `init` without `--target` or `--mode` keeps what `config.json` already says.
 

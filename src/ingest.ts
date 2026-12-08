@@ -4,7 +4,7 @@
  * first write.
  */
 
-import { appendFileSync, mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type CloneConfig, resolveSourcePath, sourcePathProblem } from "./config.js";
 import {
@@ -74,9 +74,28 @@ export const GENERATED_WORKSPACE_FILES: ReadonlySet<string> = new Set([
   DEPLOY_GUIDE_FILE,
 ]);
 
+/**
+ * Whether two paths name the same directory, however they are spelled: a
+ * symlink, `..`, or different letter case on a case-insensitive disk.
+ */
+export function sameDirectory(a: string, b: string): boolean {
+  if (resolve(a) === resolve(b)) return true;
+  try {
+    const realA = realpathSync(a);
+    const realB = realpathSync(b);
+    if (realA === realB) return true;
+    const statA = statSync(realA);
+    const statB = statSync(realB);
+    return statA.ino !== 0 && statA.dev === statB.dev && statA.ino === statB.ino;
+  } catch {
+    // One of them does not exist yet, so they are not the same directory.
+    return false;
+  }
+}
+
 /** When a scanned directory is the workspace itself, leave the tool's own reports out. */
 function parseOptionsFor(dir: string, workspace: string): ParseOptions {
-  return resolve(dir) === resolve(workspace) ? { excludeFiles: GENERATED_WORKSPACE_FILES } : {};
+  return sameDirectory(dir, workspace) ? { excludeFiles: GENERATED_WORKSPACE_FILES } : {};
 }
 
 const SOURCE_PARSERS: Record<string, (dir: string, options?: ParseOptions) => ParseResult> = {
