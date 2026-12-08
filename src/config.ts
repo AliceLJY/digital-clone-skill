@@ -112,9 +112,28 @@ export function loadConfig(configPath?: string): CloneConfig {
   return applyEnvOverrides(DEFAULT_CONFIG);
 }
 
+/**
+ * Why a source has no usable path, in words the user can act on, or null when
+ * resolveSourcePath finds one.
+ */
+export function sourcePathProblem(config: CloneConfig, source: string): string | null {
+  const src = config.sources[source as keyof typeof config.sources];
+  if (!src) return `${source}: not in config`;
+  if (!src.enabled) return `${source}: disabled in config`;
+  if (typeof src.path !== "string" || !src.path.trim()) {
+    return `${source}: enabled in config but has no "path"`;
+  }
+  if (src.path === "auto") {
+    return resolveSourcePath(config, source) ? null : `${source}: "path" is "auto" but no default directory was found`;
+  }
+  return resolveSourcePath(config, source) ? null : `${source}: directory not found: ${expandHome(src.path)}`;
+}
+
 export function resolveSourcePath(config: CloneConfig, source: string): string | null {
   const src = config.sources[source as keyof typeof config.sources];
   if (!src || !src.enabled) return null;
+  // An enabled entry without a path (e.g. {"enabled": true}) has nothing to scan.
+  if (typeof src.path !== "string" || !src.path.trim()) return null;
 
   if (src.path === "auto") {
     if (source === "cc") return detectCCTranscriptDir();

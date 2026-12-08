@@ -112,6 +112,14 @@ There is no built-in parser for Kimi, Antigravity, ChatGPT, or other tools. Expo
 
 Set `CLONE_WORKSPACE` to pin the workspace to a fixed path shared between CLI and Skill sessions.
 
+**Re-running commands:**
+- `ingest` removes `raw/<source>.jsonl` when that source is scanned and now gives no entries. It keeps the file when the source is skipped (disabled, or no `path`), and says so. A source that is enabled with no `path` is named in the output instead of stopping the run. Lines that cannot be parsed are skipped and counted.
+- `refine` removes the files it wrote last time that this run does not rewrite. Files in `refined/` it did not write are left in place and listed.
+- `readiness` counts each distinct text once, so copies of one entry are not more corpus. English topic keywords match whole words only.
+- When the workspace is also the `articles` folder, `ingest` leaves out the tool's own `corpus-readiness-report.md`, `test-cases.md` and `deploy-guide.md`.
+- `verify-template` will not replace an existing `test-cases.md` (it may hold your scores); add `--force` to replace it.
+- `init` without `--target` or `--mode` keeps what `config.json` already says.
+
 `bun run src/cli.ts quality` remains a compatibility alias for `readiness`; output and report naming use corpus readiness because these signals measure corpus sufficiency, not clone quality.
 
 > `refresh` can optionally pull recent memories from a [RecallNest](https://github.com/AliceLJY/recallnest) install (the author's memory system; set `RECALLNEST_CLI` or place it at `~/recallnest/lm`). The export is captured from stdout, sanitized in memory, and only then written to `refreshed/`. Without RecallNest, use `--skip-recallnest`.

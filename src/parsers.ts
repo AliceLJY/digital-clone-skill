@@ -20,22 +20,54 @@ export interface ParseResult {
   entries: CorpusEntry[];
   filesScanned: number;
   errors: string[];
+  /** Lines (or whole JSON files) that could not be parsed and were skipped. */
+  skippedLines: number;
+}
+
+export interface ParseOptions {
+  /** File names in the scanned directory to leave out (the tool's own reports). */
+  excludeFiles?: ReadonlySet<string>;
+}
+
+/** Read a UTF-8 text file and drop a leading byte order mark. */
+export function readTextFile(filePath: string): string {
+  const content = readFileSync(filePath, "utf-8");
+  return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+}
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function skippedNote(file: string, count: number): string {
+  return `${file}: skipped ${count} malformed line${count === 1 ? "" : "s"}`;
 }
 
 // ============================================================================
 // CC Transcript Parser
 // ============================================================================
 
-function parseCCTranscript(filePath: string): CorpusEntry[] {
+function parseCCTranscript(filePath: string): { entries: CorpusEntry[]; skipped: number } {
   const entries: CorpusEntry[] = [];
-  const content = readFileSync(filePath, "utf-8");
+  const content = readTextFile(filePath);
   const lines = content.split("\n").filter((l) => l.trim());
   const file = basename(filePath);
   let sessionId = "";
+  let skipped = 0;
 
   for (const line of lines) {
+    let obj: unknown;
     try {
-      const obj = JSON.parse(line);
+      obj = JSON.parse(line);
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (!isRecord(obj)) {
+      skipped++;
+      continue;
+    }
+    try {
       if (!sessionId && obj.sessionId) sessionId = obj.sessionId;
 
       if ((obj.type === "user" || obj.type === "assistant") && obj.message) {
@@ -44,9 +76,10 @@ function parseCCTranscript(filePath: string): CorpusEntry[] {
         if (typeof msg.content === "string") {
           text = msg.content;
         } else if (Array.isArray(msg.content)) {
+          // Skip null or non-object items, keep the text next to them.
           text = msg.content
-            .filter((c: any) => c.type === "text")
-            .map((c: any) => c.text || "")
+            .filter((c: any) => isRecord(c) && c.type === "text")
+            .map((c: any) => (c.text === undefined || c.text === null ? "" : String(c.text)))
             .join("\n");
         }
 
@@ -62,14 +95,16 @@ function parseCCTranscript(filePath: string): CorpusEntry[] {
           });
         }
       }
-    } catch { /* skip malformed */ }
+    } catch {
+      skipped++;
+    }
   }
 
-  return entries;
+  return { entries, skipped };
 }
 
 export function parseCCDir(dirPath: string): ParseResult {
-  const result: ParseResult = { entries: [], filesScanned: 0, errors: [] };
+  const result: ParseResult = { entries: [], filesScanned: 0, errors: [], skippedLines: 0 };
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
@@ -82,9 +117,13 @@ export function parseCCDir(dirPath: string): ParseResult {
     try {
       const stat = statSync(filePath);
       if (stat.size < 500) continue;
-      const entries = parseCCTranscript(filePath);
+      const { entries, skipped } = parseCCTranscript(filePath);
       result.entries.push(...entries);
       result.filesScanned++;
+      if (skipped > 0) {
+        result.skippedLines += skipped;
+        result.errors.push(skippedNote(file, skipped));
+      }
     } catch (err: any) {
       result.errors.push(`Error parsing ${file}: ${err.message}`);
     }
@@ -97,16 +136,27 @@ export function parseCCDir(dirPath: string): ParseResult {
 // Codex Session Parser
 // ============================================================================
 
-function parseCodexSession(filePath: string): CorpusEntry[] {
+function parseCodexSession(filePath: string): { entries: CorpusEntry[]; skipped: number } {
   const entries: CorpusEntry[] = [];
-  const content = readFileSync(filePath, "utf-8");
+  const content = readTextFile(filePath);
   const lines = content.split("\n").filter((l) => l.trim());
   const file = basename(filePath);
   let sessionId = "";
+  let skipped = 0;
 
   for (const line of lines) {
+    let obj: unknown;
     try {
-      const obj = JSON.parse(line);
+      obj = JSON.parse(line);
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (!isRecord(obj)) {
+      skipped++;
+      continue;
+    }
+    try {
       const payload = obj.payload;
       const timestamp = obj.timestamp || "";
 
@@ -117,6 +167,7 @@ function parseCodexSession(filePath: string): CorpusEntry[] {
         const content = payload.content;
         if (Array.isArray(content)) {
           for (const c of content) {
+            if (!isRecord(c)) continue;
             if (c.type === "input_text" && c.text && c.text.length > 10) {
               if (role === "developer" || c.text.includes("<permissions instructions>")) continue;
               entries.push({ text: c.text.trim(), role: "user", timestamp, sessionId, source: "codex", file });
@@ -137,14 +188,16 @@ function parseCodexSession(filePath: string): CorpusEntry[] {
           }
         }
       }
-    } catch { /* skip */ }
+    } catch {
+      skipped++;
+    }
   }
 
-  return entries;
+  return { entries, skipped };
 }
 
 export function parseCodexDir(dirPath: string): ParseResult {
-  const result: ParseResult = { entries: [], filesScanned: 0, errors: [] };
+  const result: ParseResult = { entries: [], filesScanned: 0, errors: [], skippedLines: 0 };
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
@@ -165,9 +218,13 @@ export function parseCodexDir(dirPath: string): ParseResult {
     try {
       const stat = statSync(filePath);
       if (stat.size < 200) continue;
-      const entries = parseCodexSession(filePath);
+      const { entries, skipped } = parseCodexSession(filePath);
       result.entries.push(...entries);
       result.filesScanned++;
+      if (skipped > 0) {
+        result.skippedLines += skipped;
+        result.errors.push(skippedNote(basename(filePath), skipped));
+      }
     } catch (err: any) {
       result.errors.push(`Error parsing ${basename(filePath)}: ${err.message}`);
     }
@@ -180,23 +237,25 @@ export function parseCodexDir(dirPath: string): ParseResult {
 // Gemini Session Parser
 // ============================================================================
 
+/** Throws when the file is not a JSON object, so the caller can report it. */
 function parseGeminiSession(filePath: string): CorpusEntry[] {
   const entries: CorpusEntry[] = [];
   const file = basename(filePath);
 
-  try {
-    const content = readFileSync(filePath, "utf-8");
-    const data = JSON.parse(content);
-    const sessionId = data.sessionId || basename(filePath, ".json");
-    const messages = data.messages || [];
+  const data: unknown = JSON.parse(readTextFile(filePath));
+  if (!isRecord(data)) throw new Error("not a JSON object");
+  const sessionId = data.sessionId || basename(filePath, ".json");
+  const messages = Array.isArray(data.messages) ? data.messages : [];
 
+  {
     for (const msg of messages) {
+      if (!isRecord(msg)) continue;
       if (msg.type === "info") continue;
       let text = "";
       if (typeof msg.content === "string") {
         text = msg.content;
       } else if (Array.isArray(msg.content)) {
-        text = msg.content.filter((c: any) => c.text).map((c: any) => c.text).join("\n");
+        text = msg.content.filter((c: any) => isRecord(c) && c.text).map((c: any) => String(c.text)).join("\n");
       }
       if (text.trim().length < 10) continue;
 
@@ -209,13 +268,13 @@ function parseGeminiSession(filePath: string): CorpusEntry[] {
         file,
       });
     }
-  } catch { /* skip */ }
+  }
 
   return entries;
 }
 
 export function parseGeminiDir(dirPath: string): ParseResult {
-  const result: ParseResult = { entries: [], filesScanned: 0, errors: [] };
+  const result: ParseResult = { entries: [], filesScanned: 0, errors: [], skippedLines: 0 };
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
@@ -238,7 +297,15 @@ export function parseGeminiDir(dirPath: string): ParseResult {
     try {
       const stat = statSync(filePath);
       if (stat.size < 100) continue;
-      const entries = parseGeminiSession(filePath);
+      let entries: CorpusEntry[];
+      try {
+        entries = parseGeminiSession(filePath);
+      } catch (err: any) {
+        // The whole session file is one JSON document: count it as one skipped line.
+        result.skippedLines++;
+        result.errors.push(`${basename(filePath)}: skipped, not valid session JSON (${err.message})`);
+        continue;
+      }
       result.entries.push(...entries);
       result.filesScanned++;
     } catch (err: any) {
@@ -253,19 +320,19 @@ export function parseGeminiDir(dirPath: string): ParseResult {
 // Markdown Parser
 // ============================================================================
 
-export function parseMarkdownDir(dirPath: string): ParseResult {
-  const result: ParseResult = { entries: [], filesScanned: 0, errors: [] };
+export function parseMarkdownDir(dirPath: string, options: ParseOptions = {}): ParseResult {
+  const result: ParseResult = { entries: [], filesScanned: 0, errors: [], skippedLines: 0 };
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
     return result;
   }
 
-  const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
+  const files = readdirSync(dir).filter((f) => f.endsWith(".md") && !options.excludeFiles?.has(f));
   for (const file of files) {
     const filePath = join(dir, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readTextFile(filePath);
       if (content.trim().length < 30) continue;
 
       // Split by headings
@@ -315,8 +382,8 @@ export function parseMarkdownDir(dirPath: string): ParseResult {
 // Articles Parser (plain text / markdown files from a user-specified dir)
 // ============================================================================
 
-export function parseArticlesDir(dirPath: string): ParseResult {
-  const result: ParseResult = { entries: [], filesScanned: 0, errors: [] };
+export function parseArticlesDir(dirPath: string, options: ParseOptions = {}): ParseResult {
+  const result: ParseResult = { entries: [], filesScanned: 0, errors: [], skippedLines: 0 };
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
@@ -324,13 +391,13 @@ export function parseArticlesDir(dirPath: string): ParseResult {
   }
 
   const files = readdirSync(dir).filter((f) =>
-    f.endsWith(".md") || f.endsWith(".txt") || f.endsWith(".html"),
+    (f.endsWith(".md") || f.endsWith(".txt") || f.endsWith(".html")) && !options.excludeFiles?.has(f),
   );
 
   for (const file of files) {
     const filePath = join(dir, file);
     try {
-      let content = readFileSync(filePath, "utf-8");
+      let content = readTextFile(filePath);
 
       // Strip HTML tags for .html files
       if (file.endsWith(".html")) {

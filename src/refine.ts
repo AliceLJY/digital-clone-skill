@@ -3,10 +3,10 @@
  * Outputs refined text files ready for personality extraction.
  */
 
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from "node:fs";
+import { writeFileSync, readdirSync, mkdirSync, existsSync, rmSync, statSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { CorpusEntry } from "./parsers.js";
+import { readTextFile, type CorpusEntry } from "./parsers.js";
 import { sanitizeCorpusEntry } from "./sanitize.js";
 
 export interface RefineResult {
@@ -15,6 +15,68 @@ export interface RefineResult {
   duplicatesRemoved: number;
   piiRedacted: number;
   outputDir: string;
+  /** Raw lines left out because they were not JSON or had no text. */
+  skippedEntries: number;
+  /** Files from an earlier refine that this run removed because it does not rewrite them. */
+  staleRemoved: string[];
+  /** Files in refined/ this tool did not write; left in place. */
+  unknownFiles: string[];
+}
+
+/** Sources whose refined files this tool writes (`<source>-user.md`, `<source>-assistant.md`, `<source>.jsonl`). */
+export const KNOWN_SOURCES = ["cc", "codex", "gemini", "memory", "articles"] as const;
+
+/**
+ * Lists the files the last refine wrote, so the next run can remove the ones
+ * it no longer writes. Kept in the workspace root, not in refined/, so it is
+ * never uploaded with the corpus.
+ */
+export const REFINE_MANIFEST = ".refine-manifest.json";
+
+function refinedFileNames(source: string): string[] {
+  return [`${source}-user.md`, `${source}-assistant.md`, `${source}.jsonl`];
+}
+
+function readManifest(workspaceDir: string): string[] {
+  const path = join(workspaceDir, REFINE_MANIFEST);
+  if (!existsSync(path)) return [];
+  try {
+    const data = JSON.parse(readFileSync(path, "utf-8"));
+    return Array.isArray(data?.files) ? data.files.filter((f: unknown): f is string => typeof f === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Remove files an earlier refine wrote that this run will not rewrite. Only
+ * names this tool generates are touched: the known per-source names, plus the
+ * names listed in the manifest the last run left. Anything else is reported.
+ */
+function clearStaleRefined(
+  workspaceDir: string,
+  refinedDir: string,
+  willWrite: Set<string>,
+): { removed: string[]; unknown: string[] } {
+  const generated = new Set<string>(readManifest(workspaceDir));
+  for (const source of KNOWN_SOURCES) for (const name of refinedFileNames(source)) generated.add(name);
+
+  const removed: string[] = [];
+  const unknown: string[] = [];
+  for (const name of readdirSync(refinedDir).sort()) {
+    if (willWrite.has(name)) continue;
+    // A name with a path separator never comes from this tool.
+    if (generated.has(name) && !name.includes("/") && !name.includes("\\")) {
+      const path = join(refinedDir, name);
+      if (statSync(path).isFile()) {
+        rmSync(path);
+        removed.push(name);
+        continue;
+      }
+    }
+    unknown.push(name);
+  }
+  return { removed, unknown };
 }
 
 // ============================================================================
@@ -90,28 +152,50 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     duplicatesRemoved: 0,
     piiRedacted: 0,
     outputDir: refinedDir,
+    skippedEntries: 0,
+    staleRemoved: [],
+    unknownFiles: [],
   };
 
   if (!existsSync(rawDir)) {
+    // Nothing to rebuild from, so earlier output is left as it is.
     console.log("  No raw/ directory found. Run ingest first.");
     return result;
   }
 
   // Read all raw entries
   const allEntries: CorpusEntry[] = [];
-  const rawFiles = readdirSync(rawDir).filter((f) => f.endsWith(".jsonl"));
+  const rawFiles = readdirSync(rawDir).filter((f) => f.endsWith(".jsonl")).sort();
 
   for (const file of rawFiles) {
-    const lines = readFileSync(join(rawDir, file), "utf-8").split("\n").filter((l) => l.trim());
+    const lines = readTextFile(join(rawDir, file)).split("\n").filter((l) => l.trim());
     for (const line of lines) {
+      let row: any;
       try {
-        allEntries.push(JSON.parse(line));
-      } catch { /* skip */ }
+        row = JSON.parse(line);
+      } catch {
+        result.skippedEntries++;
+        continue;
+      }
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        result.skippedEntries++;
+        continue;
+      }
+      // A number is kept as its digits; a missing or null text has nothing to refine.
+      if (typeof row.text === "number") row.text = String(row.text);
+      if (typeof row.text !== "string") {
+        result.skippedEntries++;
+        continue;
+      }
+      allEntries.push(row as CorpusEntry);
     }
   }
 
   result.totalInput = allEntries.length;
   console.log(`  Raw entries: ${allEntries.length}`);
+  if (result.skippedEntries > 0) {
+    console.log(`  Skipped ${result.skippedEntries} raw line(s) that were not JSON or had no text`);
+  }
 
   // Normalize + sanitize before hashing so dedup reflects the content that is
   // actually emitted. This is also a second safety pass for legacy raw files.
@@ -146,6 +230,23 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     bySource[key].push(entry);
   }
 
+  // Work out what this run writes, then clear what an earlier run left behind.
+  const willWrite = new Set<string>();
+  for (const [source, entries] of Object.entries(bySource)) {
+    if (entries.some((e) => e.role === "user")) willWrite.add(`${source}-user.md`);
+    if (entries.some((e) => e.role === "assistant")) willWrite.add(`${source}-assistant.md`);
+    willWrite.add(`${source}.jsonl`);
+  }
+  const { removed: staleRemoved, unknown } = clearStaleRefined(workspaceDir, refinedDir, willWrite);
+  result.staleRemoved = staleRemoved;
+  result.unknownFiles = unknown;
+  if (staleRemoved.length > 0) {
+    console.log(`  Removed ${staleRemoved.length} file(s) from an earlier refine: ${staleRemoved.join(", ")}`);
+  }
+  if (unknown.length > 0) {
+    console.log(`  Left ${unknown.length} file(s) in refined/ that refine did not write: ${unknown.join(", ")}. Remove them by hand if they are not corpus.`);
+  }
+
   for (const [source, entries] of Object.entries(bySource)) {
     // Write user-side text only (for personality extraction)
     const userEntries = entries.filter((e) => e.role === "user");
@@ -167,6 +268,12 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
 
     console.log(`  ${source}: ${userEntries.length} user / ${assistantEntries.length} assistant entries`);
   }
+
+  writeFileSync(
+    join(workspaceDir, REFINE_MANIFEST),
+    JSON.stringify({ files: [...willWrite].sort() }, null, 2) + "\n",
+    "utf-8",
+  );
 
   return result;
 }

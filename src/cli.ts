@@ -11,7 +11,7 @@ import { ingest, importDir } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, CORPUS_READINESS_REPORT } from "./readiness.js";
 import { sanitizeSensitiveText } from "./sanitize.js";
-import { generateTestCases, generateDeployGuide } from "./templates.js";
+import { generateTestCases, generateDeployGuide, TestCasesExistError } from "./templates.js";
 
 const program = new Command();
 
@@ -25,11 +25,12 @@ program
   .command("init")
   .description("Initialize a clone workspace")
   .option("--target <name>", "Clone target name")
-  .option("--mode <mode>", "self or mentor", "self")
+  .option("--mode <mode>", "self or mentor (default: the saved mode, or self)")
   .action((opts) => {
     const config = loadConfig();
-    config.target = opts.target || "";
-    config.mode = opts.mode;
+    // Running init again without flags keeps what config.json already says.
+    config.target = opts.target ?? config.target ?? "";
+    config.mode = opts.mode ?? config.mode ?? "self";
 
     mkdirSync(config.workspace, { recursive: true });
     mkdirSync(join(config.workspace, "raw"), { recursive: true });
@@ -175,11 +176,19 @@ program
   .command("verify-template")
   .description("Generate verification test case template")
   .option("--target <name>", "Clone target name")
+  .option("--force", "Overwrite an existing test-cases.md")
   .action((opts) => {
     const config = loadConfig();
     const target = opts.target || config.target || "Unknown Target";
-    const path = generateTestCases(config.workspace, target);
-    console.log(`Test cases template: ${path}`);
+    try {
+      const path = generateTestCases(config.workspace, target, { force: opts.force === true });
+      console.log(`Test cases template: ${path}`);
+    } catch (err) {
+      if (!(err instanceof TestCasesExistError)) throw err;
+      console.error(`Not overwritten: ${err.path} already exists (it may hold your scores).`);
+      console.error(`Run verify-template --force to replace it with a blank template.`);
+      process.exitCode = 1;
+    }
   });
 
 // --- deploy-guide ---

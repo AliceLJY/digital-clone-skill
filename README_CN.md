@@ -112,6 +112,14 @@ Kimi、Antigravity、ChatGPT 等工具没有内置解析器。把这些对话导
 
 设置 `CLONE_WORKSPACE` 环境变量可以把 workspace 固定到一个路径，让 CLI 和 Skill 会话共享。
 
+**重复运行时：**
+- `ingest` 扫过某个来源、这次一条都没有时，会删掉上次写的 `raw/<来源>.jsonl`；来源被跳过（未启用，或没写 `path`）时保留旧文件并提示。启用了却没写 `path` 的来源会在输出里点名，不再让整次运行报错退出。解析不了的行会跳过并计数。
+- `refine` 会删掉上次自己写过、这次不再重写的文件；`refined/` 里不是它写的文件原样保留并列出来。
+- `readiness` 对相同正文只算一次，同一条的多份拷贝不算更多语料。英文主题关键词按整词匹配。
+- workspace 同时就是 `articles` 目录时，`ingest` 不会把工具自己生成的 `corpus-readiness-report.md`、`test-cases.md`、`deploy-guide.md` 当语料读进去。
+- `verify-template` 不会覆盖已有的 `test-cases.md`（里面可能有你填的分数），要覆盖加 `--force`。
+- `init` 不带 `--target` / `--mode` 时沿用 `config.json` 里已有的值。
+
 `bun run src/cli.ts quality` 作为 `readiness` 的兼容别名继续可用；输出和报告统一使用“语料就绪度”，因为这些指标衡量的是语料是否充分，不是分身质量。
 
 > `refresh` 可以顺带从 [RecallNest](https://github.com/AliceLJY/recallnest) 导出近期记忆（作者自己的记忆系统；设 `RECALLNEST_CLI` 或安装在 `~/recallnest/lm`）。导出内容会先从 stdout 捕获到内存并完成脱敏，再首次写入 `refreshed/`。没装的话用 `--skip-recallnest`。

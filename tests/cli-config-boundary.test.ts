@@ -15,7 +15,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resolveSourcePath } from "../src/config.js";
+import { loadConfig, resolveSourcePath, sourcePathProblem } from "../src/config.js";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
@@ -90,24 +90,27 @@ describe("config", () => {
     expect(config.sources.gemini).toEqual({ path: "~/.gemini/tmp", enabled: true });
   });
 
-  test.failing("pinned: an enabled source with no path should be skipped, not throw", () => {
+  test("an enabled source with no path is skipped, not thrown", () => {
     const box = sandbox();
     const config = loadConfig(writeConfig(box, { sources: { codex: { enabled: true } } }));
     expect(resolveSourcePath(config, "codex")).toBeNull();
+    expect(sourcePathProblem(config, "codex")).toBe('codex: enabled in config but has no "path"');
   });
 
-  test("current behaviour (pinned): an enabled source with no path throws in expandHome", () => {
-    const box = sandbox();
-    const config = loadConfig(writeConfig(box, { sources: { codex: { enabled: true } } }));
-    expect(() => resolveSourcePath(config, "codex")).toThrow(/evaluating 'p\.startsWith'/);
-  });
-
-  test("the same config makes `clone ingest` exit 1 with a TypeError", () => {
+  test("the same config lets `clone ingest` finish and names the source that has no path", () => {
     const box = sandbox();
     writeConfig(box, { workspace: join(box.root, "ws"), sources: { ...disabledSources(), cc: { enabled: true } } });
     const run = clone(box, ["ingest"]);
-    expect(run.code).toBe(1);
-    expect(run.stderr).toContain("TypeError: undefined is not an object (evaluating 'p.startsWith')");
+    expect(run.code).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain('cc: enabled in config but has no "path", skipping');
+  });
+
+  test("a blank path counts as no path too", () => {
+    const box = sandbox();
+    const config = loadConfig(writeConfig(box, { sources: { codex: { enabled: true, path: "  " } } }));
+    expect(resolveSourcePath(config, "codex")).toBeNull();
+    expect(sourcePathProblem(config, "codex")).toBe('codex: enabled in config but has no "path"');
   });
 
   // Documented, not pinned: the source says skipping a malformed config is
@@ -199,12 +202,19 @@ describe("output location", () => {
     return raw.map((line) => JSON.parse(line).file as string).sort();
   }
 
-  test.failing("pinned: the tool's own reports should not be ingested as the user's writing", () => {
+  test("the tool's own reports are not ingested as the user's writing", () => {
     expect(workspaceIsArticlesDir()).toEqual(["a.md"]);
   });
 
-  test("current behaviour (pinned): with the workspace set to the articles dir, generated reports become corpus", () => {
-    expect(workspaceIsArticlesDir()).toEqual(["a.md", "corpus-readiness-report.md", "deploy-guide.md", "test-cases.md"]);
+  test("a file with a report's name in a separate articles dir is still the user's", () => {
+    const box = sandbox();
+    const articles = join(box.root, "articles");
+    mkdirSync(articles);
+    writeFileSync(join(articles, "test-cases.md"), ARTICLE);
+    writeConfig(box, { workspace: join(box.root, "ws"), sources: { ...disabledSources(), articles: { path: articles, enabled: true } } });
+    expect(clone(box, ["ingest", "--source", "articles"]).code).toBe(0);
+    const raw = readFileSync(join(box.root, "ws", "raw", "articles.jsonl"), "utf-8").trim().split("\n");
+    expect(raw.map((line) => JSON.parse(line).file)).toEqual(["test-cases.md"]);
   });
 
   test("a workspace path that is an existing file stops ingest with EEXIST (exit 1)", () => {
@@ -213,7 +223,7 @@ describe("output location", () => {
     writeFileSync(file, "keep me");
     const run = clone(box, ["ingest"], { CLONE_WORKSPACE: file });
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("EEXIST: file already exists, mkdir");
+    expect(run.stderr).toContain("EEXIST");
     expect(readFileSync(file, "utf-8")).toBe("keep me");
   });
 
@@ -228,39 +238,46 @@ describe("output location", () => {
     expect(readFileSync(join(workspace, "raw"), "utf-8")).toBe("keep me");
   });
 
-  test.failing("pinned: verify-template should not overwrite a test-cases.md the user already filled in", () => {
-    const box = sandbox();
-    const workspace = join(box.root, "ws");
-    mkdirSync(workspace);
-    writeFileSync(join(workspace, "test-cases.md"), "Pass rate: 6 / 7 (my scores)");
-    clone(box, ["verify-template"], { CLONE_WORKSPACE: workspace });
-    expect(readFileSync(join(workspace, "test-cases.md"), "utf-8")).toContain("my scores");
-  });
-
-  test("current behaviour (pinned): verify-template silently replaces an existing test-cases.md", () => {
+  test("verify-template does not overwrite a test-cases.md the user already filled in", () => {
     const box = sandbox();
     const workspace = join(box.root, "ws");
     mkdirSync(workspace);
     writeFileSync(join(workspace, "test-cases.md"), "Pass rate: 6 / 7 (my scores)");
     const run = clone(box, ["verify-template"], { CLONE_WORKSPACE: workspace });
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("--force");
+    expect(readFileSync(join(workspace, "test-cases.md"), "utf-8")).toBe("Pass rate: 6 / 7 (my scores)");
+  });
+
+  test("verify-template --force replaces it with a blank template", () => {
+    const box = sandbox();
+    const workspace = join(box.root, "ws");
+    mkdirSync(workspace);
+    writeFileSync(join(workspace, "test-cases.md"), "Pass rate: 6 / 7 (my scores)");
+    const run = clone(box, ["verify-template", "--force"], { CLONE_WORKSPACE: workspace });
     expect(run.code).toBe(0);
     const after = readFileSync(join(workspace, "test-cases.md"), "utf-8");
     expect(after).not.toContain("my scores");
     expect(after).toContain("Pass rate: ___ / 7");
   });
 
-  test.failing("pinned: running init again without --target should keep the saved target", () => {
+  test("running init again without flags keeps the saved target and mode", () => {
     const box = sandbox();
-    clone(box, ["init", "--target", "合成人物"]);
-    clone(box, ["init"]);
-    expect(JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8")).target).toBe("合成人物");
+    expect(clone(box, ["init", "--target", "合成人物", "--mode", "mentor"]).code).toBe(0);
+    const run = clone(box, ["init"]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain("Mode: mentor");
+    const saved = JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8"));
+    expect({ target: saved.target, mode: saved.mode }).toEqual({ target: "合成人物", mode: "mentor" });
   });
 
-  test("current behaviour (pinned): init without --target rewrites config.json with an empty target", () => {
+  test("init flags still replace what was saved, and a fresh init defaults to self", () => {
     const box = sandbox();
-    expect(clone(box, ["init", "--target", "合成人物"]).code).toBe(0);
-    expect(JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8")).target).toBe("合成人物");
-    expect(clone(box, ["init"]).code).toBe(0);
-    expect(JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8")).target).toBe("");
+    const first = clone(box, ["init"]);
+    expect(first.stdout).toContain("Mode: self");
+    expect(JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8"))).toMatchObject({ target: "", mode: "self" });
+    clone(box, ["init", "--target", "合成人物", "--mode", "mentor"]);
+    clone(box, ["init", "--target", "另一个合成人物", "--mode", "self"]);
+    expect(JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8"))).toMatchObject({ target: "另一个合成人物", mode: "self" });
   });
 });

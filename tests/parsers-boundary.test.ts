@@ -3,12 +3,12 @@
  * src/refine.ts: empty and tiny files, BOM, CRLF, malformed and truncated
  * lines, very long lines, wrong field types and duplicates.
  *
- * Suspected bugs are pinned with test.failing (the correct expectation) next
- * to a plain test that asserts the exact current behaviour or error message.
+ * Suspected bugs are pinned with test.failing (the correct expectation).
+ * Fixed ones are plain tests of the correct behaviour.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CloneConfig } from "../src/config.js";
@@ -92,7 +92,7 @@ describe("empty and missing inputs", () => {
   test("an empty directory gives nothing and no errors", () => {
     const dir = tempDir();
     for (const parse of [parseCCDir, parseCodexDir, parseGeminiDir, parseMarkdownDir]) {
-      expect(parse(dir)).toEqual({ entries: [], filesScanned: 0, errors: [] });
+      expect(parse(dir)).toEqual({ entries: [], filesScanned: 0, errors: [], skippedLines: 0 });
     }
   });
 
@@ -101,10 +101,10 @@ describe("empty and missing inputs", () => {
     writeFileSync(join(dir, "empty.jsonl"), "");
     writeFileSync(join(dir, "session-empty.json"), "");
     writeFileSync(join(dir, "empty.md"), "");
-    expect(parseCCDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [] });
-    expect(parseCodexDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [] });
-    expect(parseGeminiDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [] });
-    expect(parseMarkdownDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [] });
+    expect(parseCCDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [], skippedLines: 0 });
+    expect(parseCodexDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [], skippedLines: 0 });
+    expect(parseGeminiDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [], skippedLines: 0 });
+    expect(parseMarkdownDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [], skippedLines: 0 });
   });
 
   // Documented, not pinned: files under 500 bytes (CC), 200 (Codex) or
@@ -113,7 +113,7 @@ describe("empty and missing inputs", () => {
   test("a one-line CC transcript under the 500-byte floor is skipped silently", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "short.jsonl"), ccLine("a real but short message from the user") + "\n");
-    expect(parseCCDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [] });
+    expect(parseCCDir(dir)).toEqual({ entries: [], filesScanned: 0, errors: [], skippedLines: 0 });
   });
 
   test("a one-line CC transcript over the floor gives exactly one entry", () => {
@@ -148,27 +148,23 @@ describe("BOM and line endings", () => {
     for (const text of texts(result)) expect(text).not.toContain("\r");
   });
 
-  test.failing("pinned: a UTF-8 BOM should not drop the first CC line", () => {
-    expect(texts(parseCCDir(join(boundary, "cc-bom-crlf")))).toEqual([
+  test("a UTF-8 BOM does not drop the first CC line", () => {
+    const result = parseCCDir(join(boundary, "cc-bom-crlf"));
+    expect(texts(result)).toEqual([
       "first line carries a byte order mark",
       "second line uses CRLF line endings",
       "third line uses CRLF line endings too",
     ]);
-  });
-
-  test("current behaviour (pinned): the BOM line is dropped and no error is reported", () => {
-    const result = parseCCDir(join(boundary, "cc-bom-crlf"));
-    expect(texts(result)).toEqual(["second line uses CRLF line endings", "third line uses CRLF line endings too"]);
-    expect(result.filesScanned).toBe(1);
     expect(result.errors).toEqual([]);
+    expect(result.skippedLines).toBe(0);
   });
 
-  test("a BOM also drops the first Codex line (the session id goes with it)", () => {
+  test("a BOM does not drop the first Codex line, so the session id is kept", () => {
     const dir = tempDir();
     const lines = readFileSync(join(boundary, "codex-dup", "rollout.jsonl"), "utf-8");
     writeFileSync(join(dir, "bom.jsonl"), "﻿" + lines);
     const result = parseCodexDir(dir);
-    expect(result.entries.map((entry) => entry.sessionId)).toEqual(["", "", ""]);
+    expect(result.entries.map((entry) => entry.sessionId)).toEqual(["codex-fixture", "codex-fixture", "codex-fixture"]);
     expect(result.errors).toEqual([]);
   });
 
@@ -177,15 +173,22 @@ describe("BOM and line endings", () => {
     expect(texts(result)).toEqual(["a gemini user message long enough", "a gemini reply made of parts"]);
   });
 
-  test.failing("pinned: a Gemini session file with a BOM should still parse", () => {
-    expect(texts(parseGeminiDir(join(boundary, "gemini-bom")))).toEqual([
-      "a gemini user message long enough",
-      "a gemini reply made of parts",
-    ]);
+  test("a Gemini session file with a BOM still parses", () => {
+    const result = parseGeminiDir(join(boundary, "gemini-bom"));
+    expect(texts(result)).toEqual(["a gemini user message long enough", "a gemini reply made of parts"]);
+    expect(result.filesScanned).toBe(1);
+    expect(result.errors).toEqual([]);
   });
 
-  test("current behaviour (pinned): a Gemini BOM file loses every entry but still counts as scanned", () => {
-    expect(parseGeminiDir(join(boundary, "gemini-bom"))).toEqual({ entries: [], filesScanned: 1, errors: [] });
+  test("a Gemini file that is not JSON is reported and counted as skipped, not as scanned", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "session-broken.json"), "{ this is not json " + "x".repeat(200));
+    const result = parseGeminiDir(dir);
+    expect(result.entries).toEqual([]);
+    expect(result.filesScanned).toBe(0);
+    expect(result.skippedLines).toBe(1);
+    expect(result.errors.length).toBe(1);
+    expect(result.errors[0]).toStartWith("session-broken.json: skipped");
   });
 
   test("CRLF markdown headings split into sections", () => {
@@ -205,28 +208,40 @@ describe("malformed lines", () => {
     expect(texts(parseCCDir(join(boundary, "cc-bad-lines")))).toEqual([
       "good line number one is here",
       "good line number two after the bad one",
+      "array with a null item inside",
       // {"type":"text","text":42} becomes the string "42"
       "42\nassistant reply that is long enough to keep",
       "good line number three before the cut",
     ]);
   });
 
-  test.failing("pinned: malformed and truncated lines should be reported in errors", () => {
-    expect(parseCCDir(join(boundary, "cc-bad-lines")).errors.length).toBeGreaterThan(0);
-  });
-
-  test("current behaviour (pinned): a non-JSON line and a cut-off last line vanish with no error", () => {
+  test("malformed and truncated lines are counted and reported in errors", () => {
     const result = parseCCDir(join(boundary, "cc-bad-lines"));
-    expect(result.errors).toEqual([]);
+    // The non-JSON line, the bare null, the bare [] and the cut-off last line.
+    expect(result.skippedLines).toBe(4);
+    expect(result.errors).toEqual(["session.jsonl: skipped 4 malformed lines"]);
     expect(texts(result).some((text) => text.includes("truncated last line"))).toBe(false);
   });
 
-  test.failing("pinned: one null item in a content array should not drop the valid text next to it", () => {
+  test("one null item in a content array does not drop the valid text next to it", () => {
     expect(texts(parseCCDir(join(boundary, "cc-bad-lines")))).toContain("array with a null item inside");
   });
 
-  test("current behaviour (pinned): c.type on the null item throws inside the try, so the whole line is skipped", () => {
-    expect(texts(parseCCDir(join(boundary, "cc-bad-lines")))).not.toContain("array with a null item inside");
+  test("null items in Codex and Gemini content arrays are skipped one by one", () => {
+    const codex = tempDir();
+    writeFileSync(join(codex, "rollout.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { id: "codex-null" }, ...PAD }),
+      JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [null, { type: "input_text", text: "codex text next to a null item" }] } }),
+    ].join("\n"));
+    expect(texts(parseCodexDir(codex))).toEqual(["codex text next to a null item"]);
+
+    const gemini = tempDir();
+    writeFileSync(join(gemini, "session-null.json"), JSON.stringify({
+      sessionId: "gemini-null",
+      messages: [{ type: "gemini", content: [null, { text: "gemini text next to a null item" }] }],
+      ...PAD,
+    }));
+    expect(texts(parseGeminiDir(gemini))).toEqual(["gemini text next to a null item"]);
   });
 
   test("a very long single line is kept whole", () => {
@@ -302,17 +317,77 @@ describe("duplicates", () => {
     expect(kept[2].text).toBe("my token is [API_KEY_REDACTED]");
   });
 
-  test.failing("pinned: refine should skip a raw entry that has no text", () => {
+  test("refine skips and counts a raw entry that has no text", () => {
     const workspace = tempDir();
     mkdirSync(join(workspace, "raw"));
     copyFileSync(join(boundary, "raw-missing-text", "articles.jsonl"), join(workspace, "raw", "articles.jsonl"));
-    expect(quietly(() => refine(workspace)).totalOutput).toBe(1);
+    expect(quietly(() => refine(workspace))).toMatchObject({ totalInput: 1, totalOutput: 1, skippedEntries: 1 });
   });
 
-  test("current behaviour (pinned): one raw line without text aborts refine", () => {
+  test("refine also skips non-JSON and null raw lines, and reads a raw file with a BOM", () => {
     const workspace = tempDir();
     mkdirSync(join(workspace, "raw"));
-    copyFileSync(join(boundary, "raw-missing-text", "articles.jsonl"), join(workspace, "raw", "articles.jsonl"));
-    expect(() => quietly(() => refine(workspace))).toThrow(/evaluating 'text\.replace'/);
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), [
+      "\ufeff" + JSON.stringify({ text: "first raw line after a byte order mark", role: "user", source: "articles", file: "a.md", sessionId: "", timestamp: "" }),
+      "not json at all",
+      "null",
+      JSON.stringify({ text: null, role: "user", source: "articles" }),
+    ].join("\n"));
+    const result = quietly(() => refine(workspace));
+    expect(result).toMatchObject({ totalInput: 1, totalOutput: 1, skippedEntries: 3 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// raw/ files from an earlier ingest
+// ---------------------------------------------------------------------------
+
+describe("stale raw files", () => {
+  const ARTICLE_TEXT = "An article long enough to be kept as one entry of the synthetic corpus.";
+
+  function articlesSetup() {
+    const workspace = tempDir();
+    const articles = tempDir();
+    writeFileSync(join(articles, "a.md"), ARTICLE_TEXT);
+    return { workspace, articles, config: configFor(workspace, "articles", articles) };
+  }
+
+  test("a source that now gives no entries has its old raw file removed", () => {
+    const { workspace, articles, config } = articlesSetup();
+    quietly(() => ingest(config, "articles"));
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
+    rmSync(join(articles, "a.md"));
+    const summary = quietly(() => ingest(config, "articles"));
+    expect(summary.staleRawRemoved).toEqual(["articles.jsonl"]);
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(false);
+  });
+
+  test("with --no-raw nothing in raw/ is removed", () => {
+    const { workspace, articles, config } = articlesSetup();
+    quietly(() => ingest(config, "articles"));
+    rmSync(join(articles, "a.md"));
+    const summary = quietly(() => ingest(config, "articles", { writeRaw: false }));
+    expect(summary.staleRawRemoved).toEqual([]);
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
+  });
+
+  test("a source that is skipped (disabled) keeps its raw file; imported and unknown files are left alone", () => {
+    const { workspace, config } = articlesSetup();
+    mkdirSync(join(workspace, "raw"));
+    for (const name of ["codex.jsonl", "imported.jsonl", "hand-made.jsonl"]) {
+      writeFileSync(join(workspace, "raw", name), "{}\n");
+    }
+    const summary = quietly(() => ingest(config));
+    expect(summary.staleRawRemoved).toEqual([]);
+    expect(summary.sources.codex.errors).toEqual(["codex: disabled in config"]);
+    for (const name of ["codex.jsonl", "imported.jsonl", "hand-made.jsonl", "articles.jsonl"]) {
+      expect(existsSync(join(workspace, "raw", name))).toBe(true);
+    }
+  });
+
+  test("the ingest summary carries the number of skipped lines", () => {
+    const summary = quietly(() => ingest(configFor(tempDir(), "cc", join(boundary, "cc-bad-lines")), "cc", { writeRaw: false }));
+    expect(summary.sources.cc.skippedLines).toBe(4);
+    expect(summary.sources.cc.errors).toEqual(["session.jsonl: skipped 4 malformed lines"]);
   });
 });
