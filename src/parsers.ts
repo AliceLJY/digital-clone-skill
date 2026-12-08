@@ -60,6 +60,16 @@ function nonStringNote(file: string, count: number): string {
   return `${file}: skipped ${count} non-string text value${count === 1 ? "" : "s"}`;
 }
 
+/**
+ * Whether a listed transcript is something that can be read as a file. A
+ * directory (or a pipe, a socket) with a transcript name is a read problem,
+ * reported like any other; its size says nothing, so it must be checked
+ * before the "too small to matter" test, which differs between filesystems.
+ */
+function assertRegularFile(stat: { isFile(): boolean }): void {
+  if (!stat.isFile()) throw new Error("not a regular file");
+}
+
 function skippedNote(file: string, count: number): string {
   return `${file}: skipped ${count} malformed line${count === 1 ? "" : "s"}`;
 }
@@ -143,6 +153,7 @@ export function parseCCDir(dirPath: string): ParseResult {
     const filePath = join(dir, file);
     try {
       const stat = statSync(filePath);
+      assertRegularFile(stat);
       if (stat.size < 500) continue;
       const { entries, skipped, nonString } = parseCCTranscript(filePath);
       result.entries.push(...entries);
@@ -250,6 +261,7 @@ export function parseCodexDir(dirPath: string): ParseResult {
   for (const filePath of allFiles) {
     try {
       const stat = statSync(filePath);
+      assertRegularFile(stat);
       if (stat.size < 200) continue;
       const { entries, skipped } = parseCodexSession(filePath);
       result.entries.push(...entries);
@@ -339,6 +351,7 @@ export function parseGeminiDir(dirPath: string): ParseResult {
   for (const filePath of allFiles) {
     try {
       const stat = statSync(filePath);
+      assertRegularFile(stat);
       if (stat.size < 100) continue;
       let entries: CorpusEntry[];
       let nonString = 0;
