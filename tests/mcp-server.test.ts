@@ -6,8 +6,8 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type CloneConfig } from "../src/config.js";
 import {
@@ -84,6 +84,120 @@ function runBun(cwd: string, args: string[]) {
   });
   return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
+
+/**
+ * Start the real server in `cwd` (fresh HOME) and send the requests one at a
+ * time over stdin, each after the reply to the one before. Returns every line
+ * the server wrote to stdout, and its stderr.
+ */
+async function serve(cwd: string, requests: Array<{ id: number; method: string; params?: unknown }>) {
+  const home = join(cwd, "..", "home");
+  mkdirSync(home, { recursive: true });
+  const proc = Bun.spawn([process.execPath, MCP_SERVER], {
+    cwd,
+    env: { PATH: process.env.PATH ?? "", HOME: home },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  const lines: string[] = [];
+  let pending = "";
+  let seen = 0;
+  /** Read until a line that parses as the reply with this id has arrived. */
+  async function replyTo(id: number): Promise<void> {
+    for (;;) {
+      for (; seen < lines.length; seen++) {
+        try {
+          if (JSON.parse(lines[seen]).id === id) {
+            seen++;
+            return;
+          }
+        } catch { /* not JSON: kept in `lines` for the caller to judge */ }
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`server closed stdout before replying to request ${id}`);
+      pending += decoder.decode(value, { stream: true });
+      const parts = pending.split("\n");
+      pending = parts.pop()!;
+      lines.push(...parts);
+    }
+  }
+  const send = (message: unknown) => {
+    proc.stdin.write(JSON.stringify(message) + "\n");
+    proc.stdin.flush();
+  };
+  const timer = setTimeout(() => proc.kill(), 20_000);
+  try {
+    for (const request of requests) {
+      send({ jsonrpc: "2.0", ...request });
+      await replyTo(request.id);
+      if (request.method === "initialize") send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    }
+    proc.stdin.end();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+    }
+    lines.push(...pending.split("\n").filter((line) => line !== ""));
+    const stderr = await new Response(proc.stderr).text();
+    return { lines, stderr, code: await proc.exited };
+  } finally {
+    clearTimeout(timer);
+    proc.kill();
+  }
+}
+
+describe("mcp-server over stdio", () => {
+  test("stdout holds only JSON-RPC messages while ingest, refine and readiness run; every tool is listed", async () => {
+    const { root, config } = articlesSetup();
+    const cwd = join(root, "cwd");
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "config.json"), JSON.stringify(config), "utf-8");
+
+    const call = (id: number, name: string, args: Record<string, unknown> = {}) =>
+      ({ id, method: "tools/call", params: { name, arguments: args } });
+    const run = await serve(cwd, [
+      { id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
+      { id: 2, method: "tools/list" },
+      call(3, "clone_ingest", { source: "articles" }),
+      call(4, "clone_refine"),
+      call(5, "clone_corpus_readiness"),
+    ]);
+
+    // Every stdout line is a JSON-RPC message: no progress text in between.
+    const replies = run.lines.map((line) => {
+      let message: any;
+      expect(() => { message = JSON.parse(line); }, `not JSON on stdout: ${line}`).not.toThrow();
+      expect(message.jsonrpc).toBe("2.0");
+      return message;
+    });
+    expect(replies.map((reply) => reply.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(run.code).toBe(0);
+
+    expect(replies[1].result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      "clone_corpus_readiness",
+      "clone_ingest",
+      "clone_quality",
+      "clone_read_corpus",
+      "clone_refine",
+      "clone_stats",
+    ]);
+
+    // The tools did run, with the schema defaults filled in by the server.
+    const textOfReply = (reply: any) => reply.result.content.map((c: { text: string }) => c.text).join("\n");
+    expect(replies[2].result.isError).toBeUndefined();
+    expect(textOfReply(replies[2])).toContain("Ingest complete: 1 files, 1 entries");
+    expect(textOfReply(replies[3])).toContain("Refine complete: 1 → 1 entries");
+    expect(textOfReply(replies[4])).toContain("Volume: 1 entries");
+
+    // The progress lines went to stderr instead.
+    expect(run.stderr).toContain("articles: 1 files, 1 entries");
+    expect(run.stderr).toContain("Raw entries: 1");
+  });
+});
 
 describe("mcp-server module", () => {
   test("importing it reads no config, starts no server and prints nothing", () => {
@@ -254,6 +368,40 @@ describe("mcp-server: ingest and refine notes carried into the tool result", () 
     expect(message).toContain("); kept the 1 entries from an earlier ingest");
   });
 
+  test("ingest: a source directory under the home directory is written with ~/, not the full path", () => {
+    const { config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+
+    // Never created: only its name is used.
+    const missing = `dc-mcp-test-missing-${process.pid}-${Date.now()}`;
+    config.sources.articles.path = `~/${missing}`;
+    const message = textOf(ingestTool(config, { source: "articles", no_raw: false }));
+    expect(message).toContain(`Not read this run: articles (articles: directory not found: ~/${missing}); kept the 1 entries from an earlier ingest`);
+    expect(message).not.toContain(homedir());
+  });
+
+  test("a handler that throws becomes an error result with workspace-relative paths", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    // refine cannot create refined/, and stats cannot list it: a regular file has its name.
+    writeFileSync(join(config.workspace, "refined"), "in the way", "utf-8");
+    const handlers = toolHandlers(() => config);
+
+    const refined = handlers.clone_refine({ skip_sanitize: false });
+    expect(refined.isError).toBe(true);
+    expect(textOf(refined)).toMatch(/^EEXIST: .*'refined'$/);
+    expectNoAbsolutePaths(textOf(refined), root);
+
+    const stats = handlers.clone_stats();
+    expect(stats.isError).toBe(true);
+    expect(textOf(stats)).toMatch(/^ENOTDIR: .*'refined'$/);
+    expectNoAbsolutePaths(textOf(stats), root);
+
+    // The server is still usable afterwards.
+    rmSync(join(config.workspace, "refined"));
+    expect(handlers.clone_stats().isError).toBeUndefined();
+  });
+
   test("ingest: a partly read source names where the earlier raw file was kept, relative to the workspace", () => {
     const { root, config, articles } = articlesSetup();
     writeFileSync(join(articles, "second.md"), ARTICLE.replace("一篇", "第二篇"), "utf-8");
@@ -328,6 +476,70 @@ describe("mcp-server: ingest and refine notes carried into the tool result", () 
     expect(message).toContain('Skipped 1 raw line(s) whose "source" is missing or not a plain name (letters, digits, - and _ only)');
     expect(message).toMatch(/^Moved 1 old file\(s\) to \.stale\/[^ ]+ \(move them back to undo\): refined\/articles\.jsonl$/m);
     expect(message).toContain("Left in place (not regular files): refined/articles-user.md");
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("ingest: a partly read source with no earlier raw file says raw/ holds only what was read", () => {
+    const { root, config, articles } = articlesSetup();
+    // Unreadable from the first run on: a directory has an article's name.
+    mkdirSync(join(articles, "second.md"));
+    const result = ingestTool(config, { source: "articles", no_raw: false });
+    const message = textOf(result);
+    expect(result.isError).toBeUndefined();
+    expect(message).toContain(
+      "\nPartly read: articles (1 file(s) could not be read); raw/articles.jsonl holds only what was read\n",
+    );
+    expect(message).not.toContain(".stale");
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("refine: a file that could not be moved is listed and the result is an error, like the CLI's exit code", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    refineTool(config, { skip_sanitize: false });
+
+    // Raw now holds only codex, so the refined articles files are old output to move away.
+    const rawDir = join(config.workspace, "raw");
+    rmSync(join(rawDir, "articles.jsonl"));
+    writeFileSync(join(rawDir, "codex.jsonl"), JSON.stringify({
+      text: "A synthetic codex line long enough to keep.", role: "user", source: "codex", file: "a",
+    }) + "\n", "utf-8");
+    // .stale cannot be created: a regular file has its name.
+    writeFileSync(join(config.workspace, ".stale"), "in the way", "utf-8");
+
+    const result = refineTool(config, { skip_sanitize: false });
+    const message = textOf(result);
+    expect(result.isError).toBe(true);
+    expect(message).toContain("Refine complete: 1 → 1 entries");
+    expect(message).toContain("Could not move 2 file(s); they are still in place:\n  refined/articles-user.md: ");
+    expect(message).toContain("\n  refined/articles.jsonl: ");
+    expect(existsSync(join(config.workspace, "refined", "articles.jsonl"))).toBe(true);
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("refine: a raw file the last ingest did not update is pointed out, in the CLI's words", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    // A later ingest of another source only: raw/articles.jsonl is now from the run before.
+    const sessions = join(root, "codex");
+    mkdirSync(sessions);
+    writeFileSync(join(sessions, "rollout.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { id: "fixture-session" } }),
+      JSON.stringify({ type: "event_msg", timestamp: "2026-01-01T00:00:00Z", payload: { type: "user_message", message: "A synthetic message long enough to keep in the corpus." } }),
+    ].join("\n") + "\n", "utf-8");
+    config.sources.codex = { path: sessions, enabled: true };
+    ingestTool(config, { source: "codex", no_raw: false });
+
+    const manifest = JSON.parse(readFileSync(join(config.workspace, ".ingest-manifest.json"), "utf-8"));
+    const result = refineTool(config, { skip_sanitize: false });
+    const message = textOf(result);
+    expect(result.isError).toBeUndefined();
+    expect(message.split("\n")).toContain(
+      `Note: raw/articles.jsonl was not updated by the last ingest (${manifest.lastRun}); it is from ${manifest.files["articles.jsonl"].updatedAt}.`,
+    );
+    expect(manifest.lastRun).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // The file the last ingest did write is not mentioned.
+    expect(message).not.toContain("raw/codex.jsonl");
     expectNoAbsolutePaths(message, root);
   });
 
