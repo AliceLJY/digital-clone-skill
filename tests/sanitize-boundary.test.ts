@@ -452,3 +452,24 @@ describe("round 2: more Chinese address forms", () => {
     expect(redact(input)).toBe(input);
   });
 });
+
+describe("round 2: JSON-style secret keys", () => {
+  test.each([
+    ["double-quoted password", `{"password": "${PASS}"}`, `{"password": "[SECRET_REDACTED]"}`],
+    ["single-quoted api_key", `{'api_key': '${PASS}'}`, `{'api_key': '[SECRET_REDACTED]'}`],
+    ["prefixed key, no spaces", `{"db_password":"${PASS}","user":"fixture"}`, `{"db_password":"[SECRET_REDACTED]","user":"fixture"}`],
+    ["client_secret", `{"client_secret": "${PASS}"}`, `{"client_secret": "[SECRET_REDACTED]"}`],
+    ["Authorization: Basic", `{"Authorization": "Basic ${BASIC}"}`, `{"Authorization": "Basic [TOKEN_REDACTED]"}`],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["null and boolean values", `{"password": null, "token": true}`],
+    ["numbers and words that only contain 'token'", `{"max_tokens": 1000, "tokenizer": "cl100k_base"}`],
+    ["a key that does not end in a secret word", `{"password_hint": "the dog"}`],
+    ["a value too short to be a secret", `{"password": "abc"}`],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
