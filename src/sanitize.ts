@@ -249,6 +249,7 @@ const MOBILE_CUE_BEFORE = `(?<=(?:电话|手机|号码|联系|微信|拨打|致�
 const STREET_SUFFIXES = [
   "Street", "St", "Avenue", "Ave", "Road", "Rd", "Boulevard", "Blvd", "Drive", "Dr",
   "Lane", "Ln", "Court", "Ct", "Way", "Place", "Pl", "Terrace", "Highway", "Hwy",
+  "Parkway", "Pkwy", "Circle", "Cir", "Square", "Sq", "Crescent", "Cres", "Close", "Gardens",
 ];
 const STREET_SUFFIX_CAPITALISED = STREET_SUFFIXES.flatMap((s) => [s, s.toUpperCase()])
   .filter((s, i, all) => all.indexOf(s) === i)

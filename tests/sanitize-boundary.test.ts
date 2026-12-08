@@ -625,6 +625,26 @@ describe("round 3: api key with only a space or 是", () => {
   });
 });
 
+describe("round 3: more English street suffixes", () => {
+  test.each([
+    ["Parkway", "77 Example Parkway"],
+    ["Circle", "9 Example Circle"],
+    ["Square", "9 Example Square"],
+    ["Crescent", "12 Example Crescent"],
+    ["Close", "12 Example Close"],
+    ["Gardens", "Flat 3, 12 Example Gardens"],
+  ])("redacts a %s", (_label, input) => {
+    expect(redact(input)).not.toContain("Example");
+  });
+
+  test.each([
+    ["Square as a plain word", "a 4 Square grid"],
+    ["Close with no name word", "We came 2 Close"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],
