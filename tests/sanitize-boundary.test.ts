@@ -405,6 +405,24 @@ describe("round 2: mobile numbers without catching rows and columns of numbers",
   });
 });
 
+describe("round 3: the column limit applies only to a number with a line break inside", () => {
+  test.each([
+    ["a column of phone numbers, one per line", "13800138000\n13800138001", "[PHONE_REDACTED]\n[PHONE_REDACTED]"],
+    ["a phone on the line after a number", "订单 12345\n13800138000", "订单 12345\n[PHONE_REDACTED]"],
+    ["a phone on the line before a number", "13800138000\n2 点以后打", "[PHONE_REDACTED]\n2 点以后打"],
+    ["a wrapped phone with words around it", "名单\n13800\n138000\n以上", "名单\n[PHONE_REDACTED]\n以上"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a wrapped eleven digits with a number on the line before", "7\n13800\n138000"],
+    ["a wrapped eleven digits with a number on the line after", "13800\n138000\n12"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
   test.each([
     ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],
