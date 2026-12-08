@@ -352,14 +352,15 @@ describe("stale raw files", () => {
     return { workspace, articles, config: configFor(workspace, "articles", articles) };
   }
 
-  test("a source that now gives no entries has its old raw file removed", () => {
+  test("a source that now gives no entries has its old raw file moved to .stale/", () => {
     const { workspace, articles, config } = articlesSetup();
     quietly(() => ingest(config, "articles"));
     expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
     rmSync(join(articles, "a.md"));
     const summary = quietly(() => ingest(config, "articles"));
-    expect(summary.staleRawRemoved).toEqual(["articles.jsonl"]);
+    expect(summary.staleRawMoved).toEqual(["articles.jsonl"]);
     expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(false);
+    expect(existsSync(join(summary.staleDir!, "raw", "articles.jsonl"))).toBe(true);
   });
 
   test("with --no-raw nothing in raw/ is removed", () => {
@@ -367,7 +368,7 @@ describe("stale raw files", () => {
     quietly(() => ingest(config, "articles"));
     rmSync(join(articles, "a.md"));
     const summary = quietly(() => ingest(config, "articles", { writeRaw: false }));
-    expect(summary.staleRawRemoved).toEqual([]);
+    expect(summary.staleRawMoved).toEqual([]);
     expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
   });
 
@@ -378,7 +379,7 @@ describe("stale raw files", () => {
       writeFileSync(join(workspace, "raw", name), "{}\n");
     }
     const summary = quietly(() => ingest(config));
-    expect(summary.staleRawRemoved).toEqual([]);
+    expect(summary.staleRawMoved).toEqual([]);
     expect(summary.sources.codex.errors).toEqual(["codex: disabled in config"]);
     for (const name of ["codex.jsonl", "imported.jsonl", "hand-made.jsonl", "articles.jsonl"]) {
       expect(existsSync(join(workspace, "raw", name))).toBe(true);

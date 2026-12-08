@@ -181,12 +181,14 @@ describe("everything filtered out", () => {
   test("after a refine that keeps nothing, readiness does not still say 'ready'", () => {
     const { workspace, second } = staleWorkspace();
     expect(second.totalOutput).toBe(0);
-    expect(second.staleRemoved).toEqual(["articles-user.md", "articles.jsonl"]);
+    expect(second.staleMoved).toEqual(["articles-user.md", "articles.jsonl"]);
     expect(existsSync(join(workspace, "refined", "articles.jsonl"))).toBe(false);
+    // Moved, not deleted.
+    expect(existsSync(join(second.staleDir!, "refined", "articles.jsonl"))).toBe(true);
     expect(assessCorpusReadiness(workspace).readiness).toBe("insufficient");
   });
 
-  test("refine removes only files it wrote; a file it does not know is left and listed", () => {
+  test("without a manifest refine moves nothing; older built-in names are only listed", () => {
     const workspace = tempDir();
     mkdirSync(join(workspace, "raw"));
     mkdirSync(join(workspace, "refined"));
@@ -196,13 +198,15 @@ describe("everything filtered out", () => {
     // Put there by hand: not this tool's.
     writeFileSync(join(workspace, "refined", "my-notes.md"), "keep me");
     const result = quietly(() => refine(workspace));
-    expect(result.staleRemoved).toEqual(["codex-assistant.md"]);
-    expect(result.unknownFiles).toEqual(["my-notes.md"]);
+    expect(result.staleMoved).toEqual([]);
+    expect(result.staleDir).toBeNull();
+    expect(result.unknownFiles).toEqual(["codex-assistant.md", "my-notes.md"]);
+    expect(readFileSync(join(workspace, "refined", "codex-assistant.md"), "utf-8")).toBe("old output");
     expect(readFileSync(join(workspace, "refined", "my-notes.md"), "utf-8")).toBe("keep me");
     expect(existsSync(join(workspace, "refined", "articles.jsonl"))).toBe(true);
   });
 
-  test("a source name refine wrote last time is removed by the next run even if it is not a built-in one", () => {
+  test("a source name refine wrote last time is moved away by the next run even if it is not a built-in one", () => {
     const workspace = tempDir();
     mkdirSync(join(workspace, "raw"));
     writeJsonl(join(workspace, "raw", "imported.jsonl"), [entry(ARTICLE, { source: "fixture-source" })]);
@@ -210,7 +214,7 @@ describe("everything filtered out", () => {
     expect(existsSync(join(workspace, "refined", "fixture-source.jsonl"))).toBe(true);
     writeJsonl(join(workspace, "raw", "imported.jsonl"), [entry("too short", { source: "fixture-source" })]);
     const second = quietly(() => refine(workspace));
-    expect(second.staleRemoved).toEqual(["fixture-source-user.md", "fixture-source.jsonl"]);
+    expect(second.staleMoved).toEqual(["fixture-source-user.md", "fixture-source.jsonl"]);
     expect(second.unknownFiles).toEqual([]);
   });
 });

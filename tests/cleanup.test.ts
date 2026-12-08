@@ -1,0 +1,230 @@
+/**
+ * Cleanup of raw/ and refined/ between runs: only files listed in the
+ * manifests ingest and refine keep are ever moved, nothing is deleted (it goes
+ * to .stale/<timestamp>/), files the tool did not write are never overwritten,
+ * and a file that cannot be moved is named instead of crashing the run.
+ *
+ * All corpus text here is made up.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CloneConfig } from "../src/config.js";
+import { ingest, INGEST_MANIFEST } from "../src/ingest.js";
+import { parseCodexDir } from "../src/parsers.js";
+import { refine, REFINE_MANIFEST } from "../src/refine.js";
+import { STALE_DIR } from "../src/stale.js";
+
+const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+
+const tempDirs: string[] = [];
+function tempDir(prefix = "dc-cleanup-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function quietly<T>(fn: () => T): T {
+  const log = console.log;
+  console.log = () => {};
+  try {
+    return fn();
+  } finally {
+    console.log = log;
+  }
+}
+
+const ARTICLE_TEXT = "A made-up article for cleanup tests, long enough to be kept as one corpus entry.";
+
+function sources(): CloneConfig["sources"] {
+  return {
+    cc: { path: "", enabled: false },
+    codex: { path: "", enabled: false },
+    gemini: { path: "", enabled: false },
+    memory: { path: "", enabled: false },
+    articles: { path: "", enabled: false },
+  };
+}
+
+function articlesConfig(workspace: string, articles: string): CloneConfig {
+  const s = sources();
+  s.articles = { path: articles, enabled: true };
+  return { target: "Cleanup Fixture", mode: "self", workspace, sources: s };
+}
+
+function setup() {
+  const workspace = tempDir();
+  const articles = tempDir();
+  writeFileSync(join(articles, "a.md"), ARTICLE_TEXT);
+  return { workspace, articles, config: articlesConfig(workspace, articles) };
+}
+
+function rawLine(text: string, source = "articles"): string {
+  return JSON.stringify({ text, role: "user", timestamp: "", sessionId: "", source, file: "a.md" });
+}
+
+function staleFiles(workspace: string): string[] {
+  const root = join(workspace, STALE_DIR);
+  if (!existsSync(root)) return [];
+  const out: string[] = [];
+  for (const run of readdirSync(root)) {
+    for (const area of readdirSync(join(root, run))) {
+      for (const name of readdirSync(join(root, run, area))) out.push(`${area}/${name}`);
+    }
+  }
+  return out.sort();
+}
+
+describe("raw/ cleanup follows the ingest manifest", () => {
+  test("ingest writes a manifest of the raw files it wrote", () => {
+    const { workspace, config } = setup();
+    quietly(() => ingest(config));
+    const manifest = JSON.parse(readFileSync(join(workspace, INGEST_MANIFEST), "utf-8"));
+    expect(Object.keys(manifest.files)).toEqual(["articles.jsonl"]);
+    expect(manifest.files["articles.jsonl"].source).toBe("articles");
+  });
+
+  test("a user's own raw/cc.jsonl with no manifest survives reruns", () => {
+    const { workspace, config } = setup();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "cc.jsonl"), rawLine("My own hand-written line, not from the tool.", "cc") + "\n");
+    quietly(() => ingest(config));
+    quietly(() => ingest(config));
+    expect(readFileSync(join(workspace, "raw", "cc.jsonl"), "utf-8")).toContain("hand-written");
+    expect(staleFiles(workspace)).toEqual([]);
+  });
+
+  test("an enabled source that now gives nothing does not move a raw file ingest did not write", () => {
+    const { workspace, config } = setup();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine("Put there by hand before any ingest ran.") + "\n");
+    rmSync(join(config.sources.articles.path, "a.md"));
+    const summary = quietly(() => ingest(config));
+    expect(summary.staleRawMoved).toEqual([]);
+    expect(readFileSync(join(workspace, "raw", "articles.jsonl"), "utf-8")).toContain("by hand");
+  });
+
+  test("a raw file ingest did not write is moved aside, not overwritten", () => {
+    const { workspace, config } = setup();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine("Put there by hand before any ingest ran.") + "\n");
+    const summary = quietly(() => ingest(config));
+    expect(summary.staleRawMoved).toEqual(["articles.jsonl"]);
+    expect(readFileSync(join(summary.staleDir!, "raw", "articles.jsonl"), "utf-8")).toContain("by hand");
+    expect(readFileSync(join(workspace, "raw", "articles.jsonl"), "utf-8")).toContain("made-up article");
+    // Written by ingest now, so a second run overwrites it in place.
+    const second = quietly(() => ingest(config));
+    expect(second.staleRawMoved).toEqual([]);
+  });
+});
+
+describe("refined/ cleanup follows the refine manifest", () => {
+  function refinedSetup() {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    mkdirSync(join(workspace, "refined"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine(ARTICLE_TEXT) + "\n");
+    return workspace;
+  }
+
+  test("a refined/codex-user.md refine never wrote survives reruns", () => {
+    const workspace = refinedSetup();
+    writeFileSync(join(workspace, "refined", "codex-user.md"), "my own notes");
+    const first = quietly(() => refine(workspace));
+    const second = quietly(() => refine(workspace));
+    expect(readFileSync(join(workspace, "refined", "codex-user.md"), "utf-8")).toBe("my own notes");
+    expect(first.unknownFiles).toEqual(["codex-user.md"]);
+    expect(second.unknownFiles).toEqual(["codex-user.md"]);
+    expect(second.staleMoved).toEqual([]);
+  });
+
+  test("a refined file refine did not write is moved aside, not overwritten", () => {
+    const workspace = refinedSetup();
+    writeFileSync(join(workspace, "refined", "articles-user.md"), "my own version");
+    const result = quietly(() => refine(workspace));
+    expect(result.staleMoved).toEqual(["articles-user.md"]);
+    expect(readFileSync(join(result.staleDir!, "refined", "articles-user.md"), "utf-8")).toBe("my own version");
+    expect(readFileSync(join(workspace, "refined", "articles-user.md"), "utf-8")).toContain("made-up article");
+  });
+
+  test("the manifest lists only what this run wrote", () => {
+    const workspace = refinedSetup();
+    quietly(() => refine(workspace));
+    const manifest = JSON.parse(readFileSync(join(workspace, REFINE_MANIFEST), "utf-8"));
+    expect(manifest.files).toEqual(["articles-user.md", "articles.jsonl"]);
+  });
+
+  test("files moved in one run share one .stale/<timestamp> directory", () => {
+    const workspace = refinedSetup();
+    quietly(() => refine(workspace));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine("short") + "\n");
+    const second = quietly(() => refine(workspace));
+    expect(second.staleMoved).toEqual(["articles-user.md", "articles.jsonl"]);
+    expect(readdirSync(join(workspace, STALE_DIR))).toHaveLength(1);
+    expect(staleFiles(workspace)).toEqual(["refined/articles-user.md", "refined/articles.jsonl"]);
+  });
+});
+
+describe("a file that cannot be moved", () => {
+  test("is named, left in place, and the command exits non-zero without a stack trace", () => {
+    const workspace = tempDir();
+    const articles = tempDir();
+    writeFileSync(join(articles, "a.md"), ARTICLE_TEXT);
+    const cwd = tempDir();
+    writeFileSync(join(cwd, "config.json"), JSON.stringify(articlesConfig(workspace, articles)));
+    const run = (args: string[]) => {
+      const result = Bun.spawnSync([process.execPath, CLI, ...args], {
+        cwd,
+        env: { PATH: process.env.PATH ?? "", HOME: cwd },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+    };
+    expect(run(["ingest"]).code).toBe(0);
+    rmSync(join(articles, "a.md"));
+    // A plain file where .stale/ should be: nothing can be moved into it.
+    writeFileSync(join(workspace, STALE_DIR), "in the way");
+    const second = run(["ingest"]);
+    expect(second.code).toBe(1);
+    expect(second.stderr).toContain("raw/articles.jsonl");
+    expect(second.stderr).not.toContain("    at ");
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
+  });
+
+  test("a listed name that is now a directory is left in place, not counted as a failure", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine(ARTICLE_TEXT) + "\n");
+    quietly(() => refine(workspace));
+    writeFileSync(join(workspace, REFINE_MANIFEST), JSON.stringify({ files: ["articles.jsonl", "articles-user.md", "codex-user.md"] }));
+    mkdirSync(join(workspace, "refined", "codex-user.md"));
+    const result = quietly(() => refine(workspace));
+    expect(result.moveFailures).toEqual([]);
+    expect(result.leftInPlace.map((f) => f.file)).toEqual(["refined/codex-user.md"]);
+    expect(existsSync(join(workspace, "refined", "codex-user.md"))).toBe(true);
+  });
+});
+
+describe(".stale/ is never read as corpus", () => {
+  test("a directory scan skips .stale/", () => {
+    const dir = tempDir();
+    const line = JSON.stringify({
+      type: "response_item",
+      payload: { role: "user", content: [{ type: "input_text", text: "A made-up codex prompt that is long enough." }] },
+      note: "padding ".repeat(30),
+    });
+    mkdirSync(join(dir, STALE_DIR, "2026-01-01T00-00-00-000Z"), { recursive: true });
+    mkdirSync(join(dir, "sessions"));
+    writeFileSync(join(dir, STALE_DIR, "2026-01-01T00-00-00-000Z", "old.jsonl"), line + "\n");
+    writeFileSync(join(dir, "sessions", "new.jsonl"), line + "\n");
+    const result = parseCodexDir(dir);
+    expect(result.filesScanned).toBe(1);
+    expect(result.entries.map((e) => e.file)).toEqual(["new.jsonl"]);
+  });
+});

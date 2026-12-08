@@ -11,6 +11,7 @@ import { ingest, importDir } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, CORPUS_READINESS_REPORT } from "./readiness.js";
 import { sanitizeSensitiveText } from "./sanitize.js";
+import type { MoveFailure } from "./stale.js";
 import { generateTestCases, generateDeployGuide, TestCasesExistError } from "./templates.js";
 
 const program = new Command();
@@ -67,6 +68,7 @@ program
       : opts.raw === false
         ? "Raw artifacts: not written (--no-raw)"
         : "Raw artifacts: not written (no entries)");
+    reportMoves(summary.staleDir, summary.staleRawMoved.length, summary.moveFailures, summary.leftInPlace);
   });
 
 // --- import ---
@@ -113,6 +115,7 @@ program
     console.log(`Duplicates removed: ${result.duplicatesRemoved}`);
     console.log(`PII redacted: ${result.piiRedacted}`);
     console.log(`Output: ${result.outputDir}`);
+    reportMoves(result.staleDir, result.staleMoved.length, result.moveFailures, result.leftInPlace);
   });
 
 // --- corpus readiness (quality remains a CLI alias for compatibility) ---
@@ -308,6 +311,22 @@ program
     console.log(`  精炼: ${refinedDir}`);
     console.log(`\n📤 下一步: 将 refined/ 文件（排除 *-assistant.md）上传到分身语料库`);
   });
+
+/**
+ * Say where moved-away files went and which could not be moved. Any file that
+ * could not be moved makes the command exit non-zero.
+ */
+function reportMoves(staleDir: string | null, moved: number, failed: MoveFailure[], left: MoveFailure[]) {
+  if (staleDir) console.log(`Moved ${moved} old file(s) to ${staleDir} (move them back to undo)`);
+  if (left.length > 0) {
+    console.log(`Left in place (not regular files): ${left.map((p) => p.file).join(", ")}`);
+  }
+  if (failed.length > 0) {
+    console.error(`Could not move ${failed.length} file(s); they are still in place:`);
+    for (const p of failed) console.error(`  ${p.file}: ${p.reason}`);
+    process.exitCode = 1;
+  }
+}
 
 function ensureWorkspace(config: CloneConfig, options: { createRaw?: boolean } = {}) {
   mkdirSync(config.workspace, { recursive: true });

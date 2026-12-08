@@ -3,11 +3,12 @@
  * Outputs refined text files ready for personality extraction.
  */
 
-import { writeFileSync, readdirSync, mkdirSync, existsSync, rmSync, statSync, readFileSync } from "node:fs";
+import { writeFileSync, readdirSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readTextFile, type CorpusEntry } from "./parsers.js";
 import { sanitizeCorpusEntry } from "./sanitize.js";
+import { staleMover, type MoveFailure, type StaleMover } from "./stale.js";
 
 export interface RefineResult {
   totalInput: number;
@@ -17,19 +18,29 @@ export interface RefineResult {
   outputDir: string;
   /** Raw lines left out because they were not JSON or had no text. */
   skippedEntries: number;
-  /** Files from an earlier refine that this run removed because it does not rewrite them. */
-  staleRemoved: string[];
-  /** Files in refined/ this tool did not write; left in place. */
+  /**
+   * refined/ files moved to `.stale/` this run: ones the last refine wrote that
+   * this run does not rewrite, and files refine did not write that sat where
+   * it was about to write.
+   */
+  staleMoved: string[];
+  /** Where this run moved them (`<workspace>/.stale/<timestamp>`), or null. */
+  staleDir: string | null;
+  /** Files that should have been moved but could not be; left in place. */
+  moveFailures: MoveFailure[];
+  /** Listed for moving but not regular files (a directory or link); left in place. */
+  leftInPlace: MoveFailure[];
+  /** Files in refined/ that the last refine's manifest does not list; left in place. */
   unknownFiles: string[];
 }
 
-/** Sources whose refined files this tool writes (`<source>-user.md`, `<source>-assistant.md`, `<source>.jsonl`). */
+/** Built-in sources (`<source>-user.md`, `<source>-assistant.md`, `<source>.jsonl` in refined/). */
 export const KNOWN_SOURCES = ["cc", "codex", "gemini", "memory", "articles"] as const;
 
 /**
- * Lists the files the last refine wrote, so the next run can remove the ones
- * it no longer writes. Kept in the workspace root, not in refined/, so it is
- * never uploaded with the corpus.
+ * Lists the files the last refine wrote, so the next run moves away only
+ * those it no longer writes. Kept in the workspace root, not in refined/, so
+ * it is never uploaded with the corpus.
  */
 export const REFINE_MANIFEST = ".refine-manifest.json";
 
@@ -37,46 +48,47 @@ function refinedFileNames(source: string): string[] {
   return [`${source}-user.md`, `${source}-assistant.md`, `${source}.jsonl`];
 }
 
-function readManifest(workspaceDir: string): string[] {
+/** The files the last refine wrote, or null when there is no readable manifest. */
+function readManifest(workspaceDir: string): Set<string> | null {
   const path = join(workspaceDir, REFINE_MANIFEST);
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return null;
   try {
     const data = JSON.parse(readFileSync(path, "utf-8"));
-    return Array.isArray(data?.files) ? data.files.filter((f: unknown): f is string => typeof f === "string") : [];
+    if (!Array.isArray(data?.files)) return null;
+    return new Set(data.files.filter((f: unknown): f is string => typeof f === "string"));
   } catch {
-    return [];
+    return null;
   }
 }
 
 /**
- * Remove files an earlier refine wrote that this run will not rewrite. Only
- * names this tool generates are touched: the known per-source names, plus the
- * names listed in the manifest the last run left. Anything else is reported.
+ * Move away the files the last refine wrote that this run will not rewrite.
+ * Only names listed in the manifest are touched; everything else in refined/
+ * is reported and left. Without a manifest (a workspace from before it
+ * existed) nothing is moved: built-in names are only pointed out.
  */
 function clearStaleRefined(
-  workspaceDir: string,
   refinedDir: string,
+  manifest: Set<string> | null,
   willWrite: Set<string>,
-): { removed: string[]; unknown: string[] } {
-  const generated = new Set<string>(readManifest(workspaceDir));
-  for (const source of KNOWN_SOURCES) for (const name of refinedFileNames(source)) generated.add(name);
+  mover: StaleMover,
+): { unknown: string[]; olderOutput: string[] } {
+  const builtIn = new Set<string>();
+  for (const source of KNOWN_SOURCES) for (const name of refinedFileNames(source)) builtIn.add(name);
 
-  const removed: string[] = [];
   const unknown: string[] = [];
+  const olderOutput: string[] = [];
   for (const name of readdirSync(refinedDir).sort()) {
     if (willWrite.has(name)) continue;
-    // A name with a path separator never comes from this tool.
-    if (generated.has(name) && !name.includes("/") && !name.includes("\\")) {
-      const path = join(refinedDir, name);
-      if (statSync(path).isFile()) {
-        rmSync(path);
-        removed.push(name);
-        continue;
-      }
+    if (manifest?.has(name)) {
+      if (mover.move("refined", name)) continue;
+      // Not a regular file, or the move failed: it stays and is reported by the mover.
+      continue;
     }
     unknown.push(name);
+    if (manifest === null && builtIn.has(name)) olderOutput.push(name);
   }
-  return { removed, unknown };
+  return { unknown, olderOutput };
 }
 
 // ============================================================================
@@ -153,7 +165,10 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     piiRedacted: 0,
     outputDir: refinedDir,
     skippedEntries: 0,
-    staleRemoved: [],
+    staleMoved: [],
+    staleDir: null,
+    moveFailures: [],
+    leftInPlace: [],
     unknownFiles: [],
   };
 
@@ -237,14 +252,20 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     if (entries.some((e) => e.role === "assistant")) willWrite.add(`${source}-assistant.md`);
     willWrite.add(`${source}.jsonl`);
   }
-  const { removed: staleRemoved, unknown } = clearStaleRefined(workspaceDir, refinedDir, willWrite);
-  result.staleRemoved = staleRemoved;
-  result.unknownFiles = unknown;
-  if (staleRemoved.length > 0) {
-    console.log(`  Removed ${staleRemoved.length} file(s) from an earlier refine: ${staleRemoved.join(", ")}`);
+  const manifest = readManifest(workspaceDir);
+  if (manifest === null && existsSync(join(workspaceDir, REFINE_MANIFEST))) {
+    console.log(`  Could not read ${REFINE_MANIFEST}; nothing already in refined/ is moved this run.`);
   }
-  if (unknown.length > 0) {
-    console.log(`  Left ${unknown.length} file(s) in refined/ that refine did not write: ${unknown.join(", ")}. Remove them by hand if they are not corpus.`);
+  const mover = staleMover(workspaceDir);
+  const { unknown, olderOutput } = clearStaleRefined(refinedDir, manifest, willWrite, mover);
+  result.unknownFiles = unknown;
+
+  // A file refine did not write is moved aside, never overwritten. If it
+  // cannot be moved, that output is not written this run.
+  const written = new Set<string>();
+  for (const name of willWrite) {
+    if (existsSync(join(refinedDir, name)) && !manifest?.has(name) && !mover.move("refined", name)) continue;
+    written.add(name);
   }
 
   for (const [source, entries] of Object.entries(bySource)) {
@@ -252,28 +273,46 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     const userEntries = entries.filter((e) => e.role === "user");
     const assistantEntries = entries.filter((e) => e.role === "assistant");
 
-    if (userEntries.length > 0) {
+    if (userEntries.length > 0 && written.has(`${source}-user.md`)) {
       const userText = userEntries.map((e) => e.text).join("\n\n---\n\n");
       writeFileSync(join(refinedDir, `${source}-user.md`), userText, "utf-8");
     }
 
-    if (assistantEntries.length > 0) {
+    if (assistantEntries.length > 0 && written.has(`${source}-assistant.md`)) {
       const assistantText = assistantEntries.map((e) => e.text).join("\n\n---\n\n");
       writeFileSync(join(refinedDir, `${source}-assistant.md`), assistantText, "utf-8");
     }
 
     // Also write combined jsonl for downstream tools
-    const jsonlPath = join(refinedDir, `${source}.jsonl`);
-    writeFileSync(jsonlPath, entries.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    if (written.has(`${source}.jsonl`)) {
+      const jsonlPath = join(refinedDir, `${source}.jsonl`);
+      writeFileSync(jsonlPath, entries.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    }
 
     console.log(`  ${source}: ${userEntries.length} user / ${assistantEntries.length} assistant entries`);
   }
 
   writeFileSync(
     join(workspaceDir, REFINE_MANIFEST),
-    JSON.stringify({ files: [...willWrite].sort() }, null, 2) + "\n",
+    JSON.stringify({ files: [...written].sort() }, null, 2) + "\n",
     "utf-8",
   );
+
+  result.staleMoved = mover.moved.map((rel) => rel.slice("refined/".length));
+  result.staleDir = mover.dir;
+  result.moveFailures = [...mover.failures];
+  result.leftInPlace = [...mover.skipped];
+  if (mover.dir) {
+    console.log(`  Moved ${mover.moved.length} file(s) to ${mover.dir}: ${mover.moved.join(", ")}`);
+  }
+  for (const failure of mover.failures) console.log(`  Could not move ${failure.file}: ${failure.reason}`);
+  for (const skipped of mover.skipped) console.log(`  Left ${skipped.file}: ${skipped.reason}`);
+  if (unknown.length > 0) {
+    console.log(`  Left ${unknown.length} file(s) in refined/ that ${REFINE_MANIFEST} does not list: ${unknown.join(", ")}. Remove them by hand if they are not corpus.`);
+  }
+  if (olderOutput.length > 0) {
+    console.log(`  No ${REFINE_MANIFEST} yet, so nothing was moved. May be out of date (built-in names, not rewritten by this run): ${olderOutput.join(", ")}.`);
+  }
 
   return result;
 }

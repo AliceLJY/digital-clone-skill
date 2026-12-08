@@ -4,6 +4,7 @@
  */
 
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { STALE_DIR } from "./stale.js";
 import { join, basename } from "node:path";
 import { expandHome } from "./config.js";
 
@@ -208,8 +209,9 @@ export function parseCodexDir(dirPath: string): ParseResult {
   function walk(d: string) {
     for (const entry of readdirSync(d, { withFileTypes: true })) {
       const full = join(d, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".jsonl")) allFiles.push(full);
+      if (entry.isDirectory()) {
+        if (entry.name !== STALE_DIR) walk(full);
+      } else if (entry.name.endsWith(".jsonl")) allFiles.push(full);
     }
   }
   walk(dir);
@@ -286,8 +288,9 @@ export function parseGeminiDir(dirPath: string): ParseResult {
     try {
       for (const entry of readdirSync(d, { withFileTypes: true })) {
         const full = join(d, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else if (entry.name.startsWith("session-") && entry.name.endsWith(".json")) allFiles.push(full);
+        if (entry.isDirectory()) {
+          if (entry.name !== STALE_DIR) walk(full);
+        } else if (entry.name.startsWith("session-") && entry.name.endsWith(".json")) allFiles.push(full);
       }
     } catch { /* skip */ }
   }

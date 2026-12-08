@@ -252,7 +252,7 @@ Generate `corpus-readiness-report.md` covering these corpus-sufficiency signals.
 **Step 3.3: Gap Analysis**
 If gaps found, suggest specific sources to fill them.
 
-> Note for re-runs: `refine` removes the files it wrote on an earlier run that it no longer rewrites, so `refined/` matches the current `raw/`. `readiness` counts each distinct text once and matches English topic keywords as whole words. `verify-template` keeps an existing `test-cases.md` unless `--force` is given.
+> Note for re-runs: `refine` moves the files it wrote on an earlier run that it no longer rewrites to `.stale/<time>/refined/` (never deleted; only files listed in `.refine-manifest.json` are moved), so `refined/` matches the current `raw/`. Do not upload `.stale/`. `readiness` counts each distinct text once and matches English topic keywords as whole words. `verify-template` keeps an existing `test-cases.md` unless `--force` is given.
 
 ```
 👉 下一步：回复「继续」进入 Stage 4（灵魂锻造），或告诉我需要补充哪些数据。
