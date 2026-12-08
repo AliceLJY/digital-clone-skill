@@ -153,6 +153,8 @@ Kimi、Antigravity、ChatGPT 等工具没有内置解析器。把这些对话导
 | `clone_stats` | 显示统计 |
 | `clone_read_corpus` | 读取清洗后的语料片段（默认只取 user 侧文本） |
 
+MCP 工具的返回与命令行一致：`clone_ingest` 和 `clone_refine` 会列出挪进 `.stale/` 的文件和位置、这次没读到而沿用旧条目的来源、只读出一部分的来源、跳过的行数，路径都写工作区内的相对路径。有文件挪不动时，以及 `clone_refine` 找不到 `raw/` 时（此时 `refined/` 没有更新，`clone_corpus_readiness` 也会带上同一句提醒），返回会标为错误（`isError`）。`config.json` 存在但读不了时绝不退回默认配置：服务启动时读一次配置，读不了就向 stderr 写一句和命令行相同的报错后以非零码退出（改了配置要重启服务）。若用 `createServer()` 自建服务、没有这一步启动读取，工具调用时发现配置读不了，会返回一条写明文件和原因的错误，服务不退出。
+
 **MCP 配置（Claude Code）：**
 
 ```json

@@ -153,6 +153,8 @@ Set `CLONE_WORKSPACE` to pin the workspace to a fixed path shared between CLI an
 | `clone_stats` | Show statistics |
 | `clone_read_corpus` | Read refined corpus slices (defaults to user-side text) |
 
+The MCP tools report what the CLI reports. `clone_ingest` and `clone_refine` list files moved to `.stale/` (and where), sources not read this run whose earlier entries were kept, partly read sources and skipped lines, with paths relative to the workspace. A result is marked as an error (`isError`) when a file could not be moved, and when `clone_refine` finds no `raw/` (then `refined/` was not updated; `clone_corpus_readiness` repeats that warning). A `config.json` that exists but cannot be used is never replaced by defaults: the server reads it once at startup, and if it cannot be used, prints the same one-line message as the CLI to stderr and exits non-zero (restart the server after editing it). When the server is built with `createServer()` without that startup read, a tool call that finds the file unusable returns an error naming the file and the reason, and the server keeps running.
+
 **MCP Setup (Claude Code):**
 
 ```json
