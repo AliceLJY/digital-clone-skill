@@ -1,0 +1,22 @@
+﻿{
+  "sessionId": "gemini-fixture",
+  "startTime": "2026-01-03T00:00:00Z",
+  "messages": [
+    {
+      "type": "info",
+      "content": "info lines are skipped entirely"
+    },
+    {
+      "type": "user",
+      "content": "a gemini user message long enough"
+    },
+    {
+      "type": "gemini",
+      "content": [
+        {
+          "text": "a gemini reply made of parts"
+        }
+      ]
+    }
+  ]
+}

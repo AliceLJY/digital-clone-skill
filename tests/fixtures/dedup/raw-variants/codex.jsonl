@@ -1,0 +1,10 @@
+{"text":"Unicode café sentence used to check that dedup normalises before hashing.","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"nfc","source":"codex","file":"variants.jsonl"}
+{"text":"Unicode café sentence used to check that dedup normalises before hashing.","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"nfd","source":"codex","file":"variants.jsonl"}
+{"text":"Unicode café sentence used to check that dedup normalises before hashing.","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"nbsp","source":"codex","file":"variants.jsonl"}
+{"text":"Unicode ca​fé sentence used to check that dedup normalises before hashing.","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"zwsp","source":"codex","file":"variants.jsonl"}
+{"text":"  Unicode \r\n  café \r\n  sentence \r\n  used \r\n  to \r\n  check \r\n  that \r\n  dedup \r\n  normalises \r\n  before \r\n  hashing.  ","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"whitespace","source":"codex","file":"variants.jsonl"}
+{"text":"UNICODE CAFÉ SENTENCE USED TO CHECK THAT DEDUP NORMALISES BEFORE HASHING.","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"upper","source":"codex","file":"variants.jsonl"}
+{"text":"Unicode café sentence used to check that dedup normalises before hashing.","role":"assistant","timestamp":"2026-07-17T02:00:00Z","sessionId":"assistant-echo","source":"codex","file":"variants.jsonl"}
+{"text":"my token is sk-EXAMPLE0000000000AAAA","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"secret-a","source":"codex","file":"variants.jsonl"}
+{"text":"my token is sk-EXAMPLE0000000000BBBB","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"secret-b","source":"codex","file":"variants.jsonl"}
+{"text":"too short","role":"user","timestamp":"2026-07-17T02:00:00Z","sessionId":"short","source":"codex","file":"variants.jsonl"}

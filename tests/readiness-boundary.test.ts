@@ -1,0 +1,222 @@
+/**
+ * Boundary tests for src/readiness.ts and src/quality.ts: empty, single-entry,
+ * all-duplicate and all-filtered corpora. The rule under test: a corpus with
+ * nothing usable in it must never be judged "ready".
+ *
+ * Suspected bugs are pinned with test.failing (the correct expectation) next
+ * to a plain test that asserts the exact current behaviour.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assessQuality } from "../src/quality.js";
+import { assessCorpusReadiness, CORPUS_READINESS_REPORT } from "../src/readiness.js";
+import { refine } from "../src/refine.js";
+
+const boundary = join(import.meta.dir, "fixtures", "boundary");
+
+const tempDirs: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "dc-readiness-"));
+  tempDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function quietly<T>(fn: () => T): T {
+  const log = console.log;
+  console.log = () => {};
+  try {
+    return fn();
+  } finally {
+    console.log = log;
+  }
+}
+
+function entry(text: string, extra: Record<string, unknown> = {}) {
+  return { text, role: "user", timestamp: "2026-01-01T00:00:00Z", sessionId: "s", source: "articles", file: "a.md", ...extra };
+}
+
+function writeJsonl(path: string, rows: unknown[]): void {
+  writeFileSync(path, rows.map((row) => JSON.stringify(row)).join("\n") + "\n", "utf-8");
+}
+
+function refinedWorkspace(rows: unknown[]): string {
+  const workspace = tempDir();
+  mkdirSync(join(workspace, "refined"));
+  writeJsonl(join(workspace, "refined", "articles.jsonl"), rows);
+  return workspace;
+}
+
+// One paragraph that touches four topics (Writing, AI/ML, Programming, Business).
+const PARAGRAPH = "我在写作一篇文章，讨论 AI 模型怎样帮我调试代码，也聊产品增长。";
+// 1,500 characters: one entry worth about 1,000 estimated tokens.
+const ARTICLE = PARAGRAPH.repeat(Math.ceil(1500 / PARAGRAPH.length)).slice(0, 1500);
+// 90,000 characters: about 60,000 estimated tokens, over the 50K "ready" bar.
+const BIG_ARTICLE = PARAGRAPH.repeat(Math.ceil(90_000 / PARAGRAPH.length)).slice(0, 90_000);
+
+// ---------------------------------------------------------------------------
+// Empty and tiny corpora
+// ---------------------------------------------------------------------------
+
+describe("empty and tiny corpora", () => {
+  test("no refined/ directory: insufficient, zero entries, unknown dates", () => {
+    const report = assessCorpusReadiness(tempDir());
+    expect(report.readiness).toBe("insufficient");
+    expect(report.volume).toEqual({ totalEntries: 0, totalTokensEstimate: 0, userEntries: 0, assistantEntries: 0, sufficient: false });
+    expect(report.purity).toEqual({ firstHand: 0, secondHand: 0, ratio: 0 });
+    expect(report.coverage.topicCount).toBe(0);
+    expect(report.recency).toEqual({ earliest: "unknown", latest: "unknown", dateRange: "unknown" });
+  });
+
+  test("an empty refined/*.jsonl file is the same as no corpus", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "refined"));
+    writeFileSync(join(workspace, "refined", "cc.jsonl"), "");
+    expect(assessCorpusReadiness(workspace).readiness).toBe("insufficient");
+  });
+
+  test("one entry is insufficient even when it covers many topics", () => {
+    const report = assessCorpusReadiness(refinedWorkspace([entry(ARTICLE)]));
+    expect(report.volume.totalEntries).toBe(1);
+    expect(report.coverage.topicCount).toBeGreaterThanOrEqual(3);
+    expect(report.readiness).toBe("insufficient");
+  });
+
+  test("malformed refined lines are skipped, not counted", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "refined"));
+    writeFileSync(join(workspace, "refined", "x.jsonl"), `not json\n${JSON.stringify(entry("a short real entry"))}\n{"text":"cut`);
+    expect(assessCorpusReadiness(workspace).volume.totalEntries).toBe(1);
+  });
+
+  test("assessQuality maps an empty corpus to the legacy 'insufficient'", () => {
+    const report = assessQuality(tempDir());
+    expect(report.overall).toBe("insufficient");
+    expect(report.consistency).toEqual({ contradictions: [] });
+  });
+
+  // Documented side effect: a readiness check creates the workspace directory
+  // and writes a report into it, even when the path did not exist.
+  test("readiness creates a missing workspace and writes the report into it", () => {
+    const workspace = join(tempDir(), "not-yet-created");
+    assessCorpusReadiness(workspace);
+    expect(existsSync(join(workspace, CORPUS_READINESS_REPORT))).toBe(true);
+    expect(readFileSync(join(workspace, CORPUS_READINESS_REPORT), "utf-8")).toContain("**INSUFFICIENT**");
+  });
+
+  test("a big single article does reach ready (control for the tests below)", () => {
+    expect(assessCorpusReadiness(refinedWorkspace([entry(BIG_ARTICLE)])).readiness).toBe("ready");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// All duplicates
+// ---------------------------------------------------------------------------
+
+describe("all duplicates", () => {
+  const copies = () => Array.from({ length: 60 }, () => entry(ARTICLE));
+
+  test.failing("pinned: sixty copies of one entry should count as one entry, not 'ready'", () => {
+    expect(assessCorpusReadiness(refinedWorkspace(copies())).readiness).toBe("insufficient");
+  });
+
+  test("current behaviour (pinned): readiness reads refined/*.jsonl without dedup, so copies reach 'ready'", () => {
+    const report = assessCorpusReadiness(refinedWorkspace(copies()));
+    expect(report.volume.totalEntries).toBe(60);
+    expect(report.volume.totalTokensEstimate).toBeGreaterThanOrEqual(50_000);
+    expect(report.readiness).toBe("ready");
+  });
+
+  test("refine itself collapses the copies, so the normal pipeline stays insufficient", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    writeJsonl(join(workspace, "raw", "articles.jsonl"), copies());
+    expect(quietly(() => refine(workspace)).totalOutput).toBe(1);
+    expect(assessCorpusReadiness(workspace).readiness).toBe("insufficient");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Everything filtered out
+// ---------------------------------------------------------------------------
+
+describe("everything filtered out", () => {
+  test("raw with only short entries: refine outputs nothing and readiness is insufficient", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    writeJsonl(join(workspace, "raw", "articles.jsonl"), [entry("too short"), entry("          "), entry("ok")]);
+    expect(quietly(() => refine(workspace))).toMatchObject({ totalInput: 3, totalOutput: 0 });
+    expect(assessCorpusReadiness(workspace).readiness).toBe("insufficient");
+  });
+
+  function staleWorkspace(): { workspace: string; second: ReturnType<typeof refine> } {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    writeJsonl(join(workspace, "raw", "articles.jsonl"), [entry(BIG_ARTICLE)]);
+    quietly(() => refine(workspace));
+    // The source is cleaned out; a second refine keeps nothing.
+    writeJsonl(join(workspace, "raw", "articles.jsonl"), [entry("too short")]);
+    const second = quietly(() => refine(workspace));
+    return { workspace, second };
+  }
+
+  test.failing("pinned: after a refine that keeps nothing, readiness should not still say 'ready'", () => {
+    const { workspace } = staleWorkspace();
+    expect(assessCorpusReadiness(workspace).readiness).toBe("insufficient");
+  });
+
+  test("current behaviour (pinned): refine leaves the old refined/*.jsonl in place, so readiness stays 'ready'", () => {
+    const { workspace, second } = staleWorkspace();
+    expect(second.totalOutput).toBe(0);
+    const leftover = readFileSync(join(workspace, "refined", "articles.jsonl"), "utf-8");
+    expect(leftover).toContain(PARAGRAPH);
+    expect(assessCorpusReadiness(workspace).readiness).toBe("ready");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bad fields and topic detection
+// ---------------------------------------------------------------------------
+
+describe("bad fields and topics", () => {
+  test.failing("pinned: a refined entry without text should be skipped, not crash readiness", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "refined"));
+    writeFileSync(join(workspace, "refined", "articles.jsonl"), readFileSync(join(boundary, "raw-missing-text", "articles.jsonl")));
+    expect(assessCorpusReadiness(workspace).volume.totalEntries).toBe(1);
+  });
+
+  test("current behaviour (pinned): one entry without text aborts readiness in topic detection", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "refined"));
+    writeFileSync(join(workspace, "refined", "articles.jsonl"), readFileSync(join(boundary, "raw-missing-text", "articles.jsonl")));
+    expect(() => assessCorpusReadiness(workspace)).toThrow(/entry\.text\.toLowerCase/);
+  });
+
+  // Keywords are matched as substrings, so short English keywords hit inside
+  // ordinary words and 家 hits inside 大家.
+  const SUBSTRING_HITS: Array<[string, string]> = [
+    ["We said it again.", "AI/ML"], // "ai" in said, again
+    ["A digital camera.", "Programming"], // "git" in digital
+    ["The rapid growth of capital.", "Programming"], // "api" in rapid, capital
+    ["He replied promptly.", "AI/ML"], // "prompt" in promptly
+    ["大家好。", "Personal"], // 家 in 大家
+  ];
+
+  test.failing("pinned: keywords inside unrelated words should not count as a topic", () => {
+    for (const [text] of SUBSTRING_HITS) {
+      expect(assessCorpusReadiness(refinedWorkspace([entry(text)])).coverage.topics).toEqual({});
+    }
+  });
+
+  test("current behaviour (pinned): substring matches add topics", () => {
+    for (const [text, topic] of SUBSTRING_HITS) {
+      expect(assessCorpusReadiness(refinedWorkspace([entry(text)])).coverage.topics).toEqual({ [topic]: 1 });
+    }
+  });
+});
