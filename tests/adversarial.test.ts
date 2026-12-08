@@ -41,11 +41,8 @@ const KNOWN_GAPS = new Set<string>([
   "cn-addr-r25", "cn-addr-r26", "cn-addr-r32",
   // 英文地址：该打没打（6）
   "en-addr-r14", "en-addr-r16", "en-addr-r17", "en-addr-r19", "en-addr-r20", "en-addr-r26",
-  // 英文地址，门牌号前是介词等：该打没打（7）
-  "en-addr-lead-r01", "en-addr-lead-r02", "en-addr-lead-r03", "en-addr-lead-r04", "en-addr-lead-r05", "en-addr-lead-r06",
-  "en-addr-lead-r07",
-  // 英文地址，门牌号像年份：该打没打（2）
-  "en-addr-year-r01", "en-addr-year-r02",
+  // 英文地址，门牌号前是介词等：该打没打（1）
+  "en-addr-lead-r04",
   // api key 只隔空格：该打没打（3）
   "key-space-r01", "key-space-r02", "key-space-r03",
   // 密码只隔空格：该打没打（2）

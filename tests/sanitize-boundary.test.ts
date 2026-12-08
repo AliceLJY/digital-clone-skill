@@ -497,13 +497,23 @@ describe("round 3: English addresses with mixed case, and prose that only looks 
     ["Main street", "lives at 123 Main street", "lives at [ADDRESS_REDACTED]"],
     ["lowercase after at", "lives at 123 main street", "lives at [ADDRESS_REDACTED]"],
     ["lowercase after to", "ship to 42 oak ln please", "ship to [ADDRESS_REDACTED] please"],
+    // A preposition or article before the house number does not make a strong
+    // suffix less of an address (these were left alone for a while; main
+    // redacted them).
+    ["a house number after in", "in 24 main street fell", "in [ADDRESS_REDACTED] fell"],
+    ["a house number after from", "moved from 12 Oak Road to here", "moved from [ADDRESS_REDACTED] to here"],
+    ["a house number after on", "we live on 77 Elm Street", "we live on [ADDRESS_REDACTED]"],
+    ["a house number after of", "the address of 66 Mill Road", "the address of [ADDRESS_REDACTED]"],
+    ["a house number shaped like a year", "ship to 2020 Main Street", "ship to [ADDRESS_REDACTED]"],
+    ["a lowercase house number shaped like a year", "2024 main street fell", "[ADDRESS_REDACTED] fell"],
   ])("redacts %s", (_label, input, output) => {
     expect(redact(input)).toBe(output);
   });
 
   test.each([
-    ["a number after in", "in 24 main street fell"],
-    ["a year as the number", "2024 main street fell"],
+    ["a year after in", "in 2024 main street fell"],
+    ["a year after since", "since 1999 Main Street changed"],
+    ["a count before a weak suffix", "I have 2 Google Drive accounts"],
     ["a capitalised number word in front", "Chapter 2 The Road"],
     ["a time unit as the name word", "5 pm road closes"],
     ["a superlative as the name word", "3 worst road trips"],

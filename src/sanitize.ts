@@ -283,6 +283,27 @@ const EN_NUMBER_LEAD_STOPWORDS = [
 /** A word matched in any letter case, for rules whose regex is case-sensitive. */
 const anyCase = (word: string) => [...word].map((ch) => `[${ch.toUpperCase()}${ch.toLowerCase()}]`).join("");
 const EN_HOUSE_NUMBER_START = `(?<!\\b(?:${EN_NUMBER_LEAD_STOPWORDS.map(anyCase).join("|")})[ \\t]+)\\b(?!(?:19|20)\\d\\d\\b)`;
+/**
+ * The list above is only safe for weak suffixes (Drive, Court, Way, Place
+ * ...), where "I have 2 Google Drive accounts" is far more likely than an
+ * address. Before a strong suffix (Street, Road, Avenue, Lane, Boulevard,
+ * Parkway) it hid real addresses: "moved from 12 Oak Road", "we live on 77
+ * Elm Street", "the address of 66 Mill Road", "ship to 2020 Main Street"
+ * were all left alone, and main redacted every one of them. So a strong
+ * suffix only skips words that count or number things (top 10, version 2,
+ * chapter 3 ...), and a number shaped like a year only when a time
+ * preposition stands in front of it ("in 2024 wall street fell").
+ */
+const EN_STRONG_LEAD_STOPWORDS = [
+  "top", "version", "v", "chapter", "step", "page", "part", "level", "season", "episode", "day",
+  "need", "needs", "bought", "buy",
+];
+const EN_YEAR_LEAD_WORDS = ["in", "since", "by", "until", "till", "before", "after", "from"];
+const EN_HOUSE_NUMBER_START_STRONG =
+  `(?<!\\b(?:${EN_STRONG_LEAD_STOPWORDS.map(anyCase).join("|")})[ \\t]+)\\b` +
+  `(?!(?<=\\b(?:${EN_YEAR_LEAD_WORDS.map(anyCase).join("|")})[ \\t]+)(?:19|20)\\d\\d\\b)`;
+const STREET_SUFFIXES_STRONG = ["Street", "St", "Avenue", "Ave", "Road", "Rd", "Boulevard", "Blvd", "Lane", "Ln", "Parkway", "Pkwy"];
+const STREET_SUFFIX_STRONG_CAPITALISED = STREET_SUFFIXES_STRONG.flatMap((x) => [x, x.toUpperCase()]).join("|");
 /** Words that never name a street in an address whose suffix is lowercase. */
 const EN_LOWER_EXTRA_STOPWORDS = [
   "am", "pm", "kb", "mb", "gb", "tb", "kbps", "mbps", "gbps", "mph", "best", "worst", "most", "least",
@@ -636,6 +657,15 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // capitalised whole-word street suffix. A Chinese name word must have 2+
   // characters and not start with a measure word, so "有 2 种 way" and
   // "挂载了 2 个 Drive 盘" are left alone.
+  // Strong suffixes first, with the short list of words that may not stand
+  // before the house number; then every suffix with the long list.
+  {
+    regex: new RegExp(
+      `${EN_HOUSE_NUMBER_START_STRONG}\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_STRONG_CAPITALISED})\\b\\.?`,
+      "g",
+    ),
+    replacement: "[ADDRESS_REDACTED]",
+  },
   {
     regex: new RegExp(
       `${EN_HOUSE_NUMBER_START}\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_CAPITALISED})\\b\\.?`,
@@ -649,7 +679,7 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // "the 2 lane road was closed" and "walked 3 blocks down the road" are not.
   {
     regex: new RegExp(
-      `${EN_HOUSE_NUMBER_START}\\d{1,5}[a-z]?[ \\t]+${EN_LOWER_NAME_WORD}(?:[ \\t]+${EN_LOWER_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
+      `${EN_HOUSE_NUMBER_START_STRONG}\\d{1,5}[a-z]?[ \\t]+${EN_LOWER_NAME_WORD}(?:[ \\t]+${EN_LOWER_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",
@@ -658,7 +688,7 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // "77 Elm avenue", "123 Main street".
   {
     regex: new RegExp(
-      `${EN_HOUSE_NUMBER_START}\\d{1,5}[A-Za-z]?[ \\t]+${EN_MIXED_NAME_WORD}(?:[ \\t]+${EN_MIXED_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
+      `${EN_HOUSE_NUMBER_START_STRONG}\\d{1,5}[A-Za-z]?[ \\t]+${EN_MIXED_NAME_WORD}(?:[ \\t]+${EN_MIXED_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",
