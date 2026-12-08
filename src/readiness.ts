@@ -40,7 +40,8 @@ function estimateTokens(text: string): number {
  * This is a corpus-coverage signal, not an evaluation of the resulting clone.
  *
  * English keywords match whole words only (case-insensitive), so "said" does
- * not count as AI and "digital" does not count as git. Chinese keywords match
+ * not count as AI and "digital" does not count as git. A plural ending (-s,
+ * -es) or trailing digits still count: "agents", "APIs", "GPT4". Chinese keywords match
  * as substrings; single characters that sit inside common words are avoided
  * (家 alone would hit 大家, so Personal lists 家人/家庭/... instead).
  */
@@ -60,7 +61,8 @@ function escapeRegExp(text: string): string {
 
 function keywordMatcher(keyword: string): (text: string) => boolean {
   if (/^[\x20-\x7e]+$/.test(keyword)) {
-    const pattern = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(keyword)}(?![A-Za-z0-9])`, "i");
+    // A plural ("agents", "APIs") or a version number ("GPT4") is still the word.
+    const pattern = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(keyword)}(?:s|es)?[0-9]*(?![A-Za-z0-9])`, "i");
     return (text) => pattern.test(text);
   }
   return (text) => text.includes(keyword);

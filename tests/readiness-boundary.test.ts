@@ -242,6 +242,9 @@ describe("bad fields and topics", () => {
     ["The rapid growth of capital.", "Programming"], // "api" in rapid, capital
     ["He replied promptly.", "AI/ML"], // "prompt" in promptly
     ["大家好。", "Personal"], // 家 in 大家
+    ["The agency sent a bill.", "AI/ML"], // "agent" in agency
+    ["She is very aimless.", "AI/ML"], // "ai" + s, then more letters
+    ["Two gitsy4x builds.", "Programming"], // digits followed by more letters
   ];
 
   test.each(SUBSTRING_HITS)("keywords inside unrelated words do not count as a topic: %p (was %p)", (text) => {
@@ -255,6 +258,14 @@ describe("bad fields and topics", () => {
     ["Call the API, then retry.", "Programming"],
     ["The prompt was short.", "AI/ML"],
     ["周末回家看看。", "Personal"],
+    // Plurals and version numbers are still the word.
+    ["Two agents talked.", "AI/ML"],
+    ["These APIs are slow.", "Programming"],
+    ["We tried GPT4 last week.", "AI/ML"],
+    ["Fixed three bugs today.", "Programming"],
+    ["Write better prompts.", "AI/ML"],
+    ["Many AIs now.", "AI/ML"],
+    ["Ran it on Python3.", "Programming"],
   ];
 
   test.each(WHOLE_WORD_HITS)("a keyword standing as a word still counts: %p → %p", (text, topic) => {
