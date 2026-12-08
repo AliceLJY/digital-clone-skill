@@ -9,6 +9,16 @@ import { join } from "node:path";
 import { readTextFile, type CorpusEntry } from "./parsers.js";
 import { sanitizeCorpusEntry } from "./sanitize.js";
 import { staleMover, type MoveFailure, type StaleMover } from "./stale.js";
+import {
+  readIngestManifest,
+  readRefineManifest,
+  updatedByLastRun,
+  REFINE_MANIFEST,
+  refinedFileNames,
+  writeRefineManifest,
+} from "./manifests.js";
+
+export { REFINE_MANIFEST };
 
 export interface RefineResult {
   totalInput: number;
@@ -32,34 +42,15 @@ export interface RefineResult {
   leftInPlace: MoveFailure[];
   /** Files in refined/ that the last refine's manifest does not list; left in place. */
   unknownFiles: string[];
+  /**
+   * raw/ files ingest wrote earlier that its most recent run did not update
+   * (the source was not read, or not part of that run). Refined as they are.
+   */
+  notUpdatedRaw: Array<{ file: string; updatedAt: string }>;
 }
 
 /** Built-in sources (`<source>-user.md`, `<source>-assistant.md`, `<source>.jsonl` in refined/). */
 export const KNOWN_SOURCES = ["cc", "codex", "gemini", "memory", "articles"] as const;
-
-/**
- * Lists the files the last refine wrote, so the next run moves away only
- * those it no longer writes. Kept in the workspace root, not in refined/, so
- * it is never uploaded with the corpus.
- */
-export const REFINE_MANIFEST = ".refine-manifest.json";
-
-function refinedFileNames(source: string): string[] {
-  return [`${source}-user.md`, `${source}-assistant.md`, `${source}.jsonl`];
-}
-
-/** The files the last refine wrote, or null when there is no readable manifest. */
-function readManifest(workspaceDir: string): Set<string> | null {
-  const path = join(workspaceDir, REFINE_MANIFEST);
-  if (!existsSync(path)) return null;
-  try {
-    const data = JSON.parse(readFileSync(path, "utf-8"));
-    if (!Array.isArray(data?.files)) return null;
-    return new Set(data.files.filter((f: unknown): f is string => typeof f === "string"));
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Move away the files the last refine wrote that this run will not rewrite.
@@ -170,6 +161,7 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     moveFailures: [],
     leftInPlace: [],
     unknownFiles: [],
+    notUpdatedRaw: [],
   };
 
   if (!existsSync(rawDir)) {
@@ -203,6 +195,19 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
         continue;
       }
       allEntries.push(row as CorpusEntry);
+    }
+  }
+
+  // Say which raw files the latest ingest did not refresh, so older corpus
+  // is not mistaken for current.
+  const ingested = readIngestManifest(workspaceDir);
+  if (ingested?.lastRun) {
+    for (const file of rawFiles) {
+      const info = ingested.files[file];
+      if (info && !updatedByLastRun(ingested, file)) {
+        result.notUpdatedRaw.push({ file, updatedAt: info.updatedAt });
+        console.log(`  Note: raw/${file} was not updated by the last ingest (${ingested.lastRun}); it is from ${info.updatedAt}.`);
+      }
     }
   }
 
@@ -252,7 +257,7 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     if (entries.some((e) => e.role === "assistant")) willWrite.add(`${source}-assistant.md`);
     willWrite.add(`${source}.jsonl`);
   }
-  const manifest = readManifest(workspaceDir);
+  const manifest = readRefineManifest(workspaceDir);
   if (manifest === null && existsSync(join(workspaceDir, REFINE_MANIFEST))) {
     console.log(`  Could not read ${REFINE_MANIFEST}; nothing already in refined/ is moved this run.`);
   }
@@ -292,11 +297,7 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     console.log(`  ${source}: ${userEntries.length} user / ${assistantEntries.length} assistant entries`);
   }
 
-  writeFileSync(
-    join(workspaceDir, REFINE_MANIFEST),
-    JSON.stringify({ files: [...written].sort() }, null, 2) + "\n",
-    "utf-8",
-  );
+  writeRefineManifest(workspaceDir, written);
 
   result.staleMoved = mover.moved.map((rel) => rel.slice("refined/".length));
   result.staleDir = mover.dir;

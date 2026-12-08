@@ -68,7 +68,15 @@ program
       : opts.raw === false
         ? "Raw artifacts: not written (--no-raw)"
         : "Raw artifacts: not written (no entries)");
-    reportMoves(summary.staleDir, summary.staleRawMoved.length, summary.moveFailures, summary.leftInPlace);
+    for (const kept of summary.carriedOver) {
+      console.log(`Not read this run: ${kept.source} (${kept.reason}); kept the ${kept.entries} entries from an earlier ingest`);
+    }
+    reportMoves(
+      summary.staleDir,
+      summary.staleRawMoved.length + summary.staleRefinedMoved.length,
+      summary.moveFailures,
+      summary.leftInPlace,
+    );
   });
 
 // --- import ---

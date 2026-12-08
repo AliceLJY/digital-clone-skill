@@ -115,7 +115,8 @@ Kimi、Antigravity、ChatGPT 等工具没有内置解析器。把这些对话导
 **重复运行时：**
 - 不删任何文件。`ingest` 和 `refine` 各自记一份「自己写过哪些文件」的清单（workspace 根目录下的 `.ingest-manifest.json` 和 `.refine-manifest.json`，不会被上传）。清单里的文件不再反映来源时，会被挪到 workspace 里的 `.stale/<时间>/raw/` 或 `.stale/<时间>/refined/`，输出里写明挪到了哪里，挪回去就能撤销。不在清单里的文件一律不挪，哪怕它叫 `cc.jsonl`、`codex-user.md` 这种内置名字；工具要写同名文件时，会先把你的文件挪进 `.stale/`，不覆盖。`.stale/` 不会被当成语料读，也不在要上传的范围里，用不上了可以自己删掉。某个文件挪不动时，会点名、原地留着，整条命令以非零状态退出。
 - 有清单之前的旧 workspace 还没有 `.refine-manifest.json`：第一次 `refine` 什么都不挪，只把 `refined/` 里叫内置名字、可能已过期的文件列出来提示。
-- `ingest` 扫过某个来源、这次一条都没有时，把上次写的 `raw/<来源>.jsonl` 挪进 `.stale/`；来源被跳过（没写 `path`）时保留旧文件并提示。启用了却没写 `path` 的来源会在输出里点名，不再让整次运行报错退出。解析不了的行会跳过并计数。
+- `ingest` 顺利读完某个来源、这次一条都没有时，把上次写的 `raw/<来源>.jsonl` 挪进 `.stale/`。来源设成 `"enabled": false` 时，它的 `raw/` 文件和由它生成的 `refined/` 文件一起挪进 `.stale/`，关掉一个来源就不会再把它的旧语料带进上传范围。
+- 某来源这次没读到（没写 `path`、目录不存在、不是目录，或者有读不了的文件或行、一条也没读出来）时，保留上次的 `raw/` 文件，并在输出里写明「本次没读到，沿用上次的 N 条」（英文输出为 not read this run … keeping the N entries）。之后 `refine` 会点名所有上一次 `ingest` 没更新的 `raw/` 文件。启用了却没写 `path` 的来源会在输出里点名，不再让整次运行报错退出。解析不了的行会跳过并计数。
 - `refine` 把上次自己写过、这次不再重写的文件挪进 `.stale/`；`refined/` 里不在它清单上的文件原样保留并点名。
 - `readiness` 对相同正文只算一次，同一条的多份拷贝不算更多语料。英文主题关键词按整词匹配。
 - workspace 同时就是 `articles` 目录时，`ingest` 不会把工具自己生成的 `corpus-readiness-report.md`、`test-cases.md`、`deploy-guide.md` 当语料读进去。

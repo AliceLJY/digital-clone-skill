@@ -372,7 +372,7 @@ describe("stale raw files", () => {
     expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
   });
 
-  test("a source that is skipped (disabled) keeps its raw file; imported and unknown files are left alone", () => {
+  test("raw files ingest did not write are left alone, even for a disabled source; so are imported and unknown files", () => {
     const { workspace, config } = articlesSetup();
     mkdirSync(join(workspace, "raw"));
     for (const name of ["codex.jsonl", "imported.jsonl", "hand-made.jsonl"]) {

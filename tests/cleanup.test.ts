@@ -228,3 +228,102 @@ describe(".stale/ is never read as corpus", () => {
     expect(result.entries.map((e) => e.file)).toEqual(["new.jsonl"]);
   });
 });
+
+describe("disabled and unread sources", () => {
+  test("a disabled source has its raw file and refined output moved to .stale/", () => {
+    const { workspace, config } = setup();
+    quietly(() => ingest(config));
+    quietly(() => refine(workspace));
+    expect(existsSync(join(workspace, "refined", "articles-user.md"))).toBe(true);
+
+    config.sources.articles.enabled = false;
+    const summary = quietly(() => ingest(config));
+    expect(summary.staleRawMoved).toEqual(["articles.jsonl"]);
+    expect(summary.staleRefinedMoved).toEqual(["articles-user.md", "articles.jsonl"]);
+    expect(staleFiles(workspace)).toEqual(["raw/articles.jsonl", "refined/articles-user.md", "refined/articles.jsonl"]);
+    expect(readdirSync(join(workspace, "refined"))).toEqual([]);
+    expect(JSON.parse(readFileSync(join(workspace, REFINE_MANIFEST), "utf-8")).files).toEqual([]);
+    expect(JSON.parse(readFileSync(join(workspace, INGEST_MANIFEST), "utf-8")).files).toEqual({});
+  });
+
+  test("with --no-raw a disabled source moves nothing", () => {
+    const { workspace, config } = setup();
+    quietly(() => ingest(config));
+    config.sources.articles.enabled = false;
+    const summary = quietly(() => ingest(config, undefined, { writeRaw: false }));
+    expect(summary.staleRawMoved).toEqual([]);
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
+  });
+
+  test("a source whose directory is gone keeps its raw file and says how many entries it carries over", () => {
+    const { workspace, articles, config } = setup();
+    quietly(() => ingest(config));
+    rmSync(articles, { recursive: true });
+    const summary = quietly(() => ingest(config));
+    expect(summary.staleRawMoved).toEqual([]);
+    expect(summary.carriedOver).toEqual([
+      { source: "articles", entries: 1, reason: `articles: directory not found: ${articles}` },
+    ]);
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
+  });
+
+  test("an enabled source with no path keeps its raw file the same way", () => {
+    const { workspace, config } = setup();
+    quietly(() => ingest(config));
+    config.sources.articles.path = "";
+    const summary = quietly(() => ingest(config));
+    expect(summary.carriedOver.map((c) => c.source)).toEqual(["articles"]);
+    expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
+  });
+
+  test("one unreadable file plus one readable file with no entries keeps the raw file (same as all unreadable)", () => {
+    const workspace = tempDir();
+    const cc = tempDir();
+    const config: CloneConfig = { target: "Cleanup Fixture", mode: "self", workspace, sources: { ...sources(), cc: { path: cc, enabled: true } } };
+    const userLine = JSON.stringify({
+      type: "user",
+      sessionId: "fixture-session",
+      timestamp: "2026-01-01T00:00:00Z",
+      message: { content: "A made-up user message for the cleanup tests." },
+      note: "padding ".repeat(80),
+    });
+    writeFileSync(join(cc, "first.jsonl"), userLine + "\n");
+    quietly(() => ingest(config));
+    expect(existsSync(join(workspace, "raw", "cc.jsonl"))).toBe(true);
+
+    rmSync(join(cc, "first.jsonl"));
+    // Cannot be read: a directory with a transcript name.
+    mkdirSync(join(cc, "broken.jsonl"));
+    // Readable, but holds nothing to keep.
+    writeFileSync(join(cc, "summary.jsonl"), JSON.stringify({ type: "summary", note: "padding ".repeat(80) }) + "\n");
+    const summary = quietly(() => ingest(config));
+    expect(summary.sources.cc.files).toBe(1);
+    expect(summary.sources.cc.entries).toBe(0);
+    expect(summary.staleRawMoved).toEqual([]);
+    expect(summary.carriedOver.map((c) => [c.source, c.entries])).toEqual([["cc", 1]]);
+    expect(existsSync(join(workspace, "raw", "cc.jsonl"))).toBe(true);
+  });
+
+  test("a disabled source whose raw file the user wrote keeps it, and the refined output made from it, run after run", () => {
+    const { workspace, config } = setup();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "cc.jsonl"), rawLine("My own hand-written cc line, long enough to keep.", "cc") + "\n");
+    for (let run = 0; run < 2; run++) {
+      quietly(() => ingest(config));
+      quietly(() => refine(workspace));
+    }
+    expect(existsSync(join(workspace, "raw", "cc.jsonl"))).toBe(true);
+    expect(existsSync(join(workspace, "refined", "cc-user.md"))).toBe(true);
+    expect(existsSync(join(workspace, STALE_DIR))).toBe(false);
+  });
+
+  test("refine names raw files the last ingest did not update", () => {
+    const { workspace, articles, config } = setup();
+    quietly(() => ingest(config));
+    expect(quietly(() => refine(workspace)).notUpdatedRaw).toEqual([]);
+    rmSync(articles, { recursive: true });
+    quietly(() => ingest(config));
+    const result = quietly(() => refine(workspace));
+    expect(result.notUpdatedRaw.map((r) => r.file)).toEqual(["articles.jsonl"]);
+  });
+});
