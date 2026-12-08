@@ -479,6 +479,44 @@ describe("mcp-server: ingest and refine notes carried into the tool result", () 
     expectNoAbsolutePaths(message, root);
   });
 
+  test("ingest: a partly read source with no earlier raw file says raw/ holds only what was read", () => {
+    const { root, config, articles } = articlesSetup();
+    // Unreadable from the first run on: a directory has an article's name.
+    mkdirSync(join(articles, "second.md"));
+    const result = ingestTool(config, { source: "articles", no_raw: false });
+    const message = textOf(result);
+    expect(result.isError).toBeUndefined();
+    expect(message).toContain(
+      "\nPartly read: articles (1 file(s) could not be read); raw/articles.jsonl holds only what was read\n",
+    );
+    expect(message).not.toContain(".stale");
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("refine: a file that could not be moved is listed and the result is an error, like the CLI's exit code", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    refineTool(config, { skip_sanitize: false });
+
+    // Raw now holds only codex, so the refined articles files are old output to move away.
+    const rawDir = join(config.workspace, "raw");
+    rmSync(join(rawDir, "articles.jsonl"));
+    writeFileSync(join(rawDir, "codex.jsonl"), JSON.stringify({
+      text: "A synthetic codex line long enough to keep.", role: "user", source: "codex", file: "a",
+    }) + "\n", "utf-8");
+    // .stale cannot be created: a regular file has its name.
+    writeFileSync(join(config.workspace, ".stale"), "in the way", "utf-8");
+
+    const result = refineTool(config, { skip_sanitize: false });
+    const message = textOf(result);
+    expect(result.isError).toBe(true);
+    expect(message).toContain("Refine complete: 1 → 1 entries");
+    expect(message).toContain("Could not move 2 file(s); they are still in place:\n  refined/articles-user.md: ");
+    expect(message).toContain("\n  refined/articles.jsonl: ");
+    expect(existsSync(join(config.workspace, "refined", "articles.jsonl"))).toBe(true);
+    expectNoAbsolutePaths(message, root);
+  });
+
   test("a clean run adds no extra lines", () => {
     const { config } = articlesSetup();
     expect(textOf(ingestTool(config, { source: "articles", no_raw: false }))).toBe([
