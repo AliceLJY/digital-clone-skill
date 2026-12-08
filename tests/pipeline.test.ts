@@ -144,7 +144,7 @@ describe("privacy-safe ingest", () => {
   });
 
   test("still redacts standalone Chinese and North American phone numbers", () => {
-    const result = sanitizeSensitiveText("call 13800138000 or +1 (415) 555-2671");
+    const result = sanitizeSensitiveText("call 13800138000 or +1 (415) 555-0123");
 
     expect(result.value).toBe("call [PHONE_REDACTED] or [PHONE_REDACTED]");
     expect(result.count).toBe(2);

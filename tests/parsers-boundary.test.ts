@@ -258,29 +258,25 @@ describe("malformed lines", () => {
     expect(result.entries[0].text.endsWith("end")).toBe(true);
   });
 
-  test.failing("pinned: a numeric sessionId should not crash ingest", () => {
+  test("a numeric sessionId does not crash ingest; it is kept as text", () => {
     const source = tempDir();
     writeFileSync(join(source, "s.jsonl"), ccLine("a user message that is long enough", { sessionId: 12345, ...PAD }));
-    const summary = quietly(() => ingest(configFor(tempDir(), "cc", source), "cc", { writeRaw: false }));
+    const workspace = tempDir();
+    const summary = quietly(() => ingest(configFor(workspace, "cc", source), "cc"));
     expect(summary.totalEntries).toBe(1);
+    const written = JSON.parse(readFileSync(join(workspace, "raw", "cc.jsonl"), "utf-8").trim());
+    expect(written.sessionId).toBe("12345");
   });
 
-  test("current behaviour (pinned): one numeric sessionId aborts the whole ingest in sanitize", () => {
-    const source = tempDir();
-    writeFileSync(join(source, "s.jsonl"), ccLine("a user message that is long enough", { sessionId: 12345, ...PAD }));
-    expect(() => quietly(() => ingest(configFor(tempDir(), "cc", source), "cc", { writeRaw: false })))
-      .toThrow(/value\.replace is not a function/);
-  });
-
-  test("the same crash comes from a numeric Gemini sessionId", () => {
+  test("a numeric Gemini sessionId does not crash ingest either", () => {
     const source = tempDir();
     writeFileSync(join(source, "session-n.json"), JSON.stringify({
       sessionId: 7,
       messages: [{ type: "user", content: "a gemini user message long enough" }],
       ...PAD,
     }));
-    expect(() => quietly(() => ingest(configFor(tempDir(), "gemini", source), "gemini", { writeRaw: false })))
-      .toThrow(/value\.replace is not a function/);
+    const summary = quietly(() => ingest(configFor(tempDir(), "gemini", source), "gemini", { writeRaw: false }));
+    expect(summary.totalEntries).toBe(1);
   });
 });
 
@@ -318,7 +314,7 @@ describe("duplicates", () => {
     const kept = readFileSync(join(workspace, "refined", "codex.jsonl"), "utf-8")
       .split("\n").filter(Boolean).map((line) => JSON.parse(line));
     expect(kept.map((entry) => entry.sessionId)).toEqual(["nfc", "upper", "secret-a"]);
-    expect(kept[2].text).toBe("my token is [API_KEY_REDACTED]");
+    expect(kept[2].text).toBe("my [SECRET_REDACTED]");
   });
 
   test("refine skips and counts a raw entry that has no text", () => {
