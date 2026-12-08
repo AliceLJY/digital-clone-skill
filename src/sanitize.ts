@@ -385,6 +385,9 @@ function redactPrivateKeys(text: string): SanitizationResult<string> {
   return { value: count ? out + text.slice(copied) : text, count };
 }
 
+/** After "密码 VALUE": a verb saying what happened, so VALUE is not the password. */
+const CN_PASSWORD_EVENT_AFTER = /^[ \t]*(?:报错|出错|错误|不对|改过|改了|过期|失效|无效|失败|输错|忘了|重置|变了|被|已)/;
+
 const SENSITIVE_PATTERNS: SensitiveRule[] = [
   { apply: redactPrivateKeys },
   {
@@ -455,15 +458,24 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // digits or a digit range followed by 位/个/字/次 ("密码为8-16位") and a bare
   // range ("8-16") are not values. With only a space between the word and
   // the value, the value must also have 6+ characters and contain a digit
-  // ("密码 abc 不对" is left alone).
+  // ("密码 abc 不对" is left alone), must not be a date ("密码 2024-12-08 改过")
+  // and must not be followed by a verb saying what happened ("密码 error123
+  // 报错").
   {
-    regex: /(?:密码|密碼|口令)(\s*(?:[:：=]|是|为|為)\s*|[ \t]+)["'“]?([^\s㐀-鿿"'“”，。、；;,[\]]{4,})["'”]?(?=([\s\S]?))/g,
+    regex: /(?:密码|密碼|口令)(\s*(?:[:：=]|是|为|為)\s*|[ \t]+)["'“]?([^\s㐀-鿿"'“”，。、；;,[\]]{4,})["'”]?(?=([\s\S]{0,6}))/g,
     replacement: "[SECRET_REDACTED]",
     redact: (_match, groups) => {
       const [separator, value, next] = groups;
       if (/^\d+(?:[-~～]\d+)?$/.test(value) && /^[位个字次]/.test(next)) return null;
       if (/^\d+[-~～]\d+$/.test(value)) return null;
-      if (/^[ \t]+$/.test(separator) && (value.length < 6 || !/\d/.test(value))) return null;
+      if (/^[ \t]+$/.test(separator)) {
+        if (value.length < 6 || !/\d/.test(value)) return null;
+        // "密码 2024-12-08 改过": a date is not a password.
+        if (/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(value)) return null;
+        // "密码 error123 报错": a word followed by a verb tells what happened,
+        // it is not the password.
+        if (CN_PASSWORD_EVENT_AFTER.test(next)) return null;
+      }
       return "[SECRET_REDACTED]";
     },
   },

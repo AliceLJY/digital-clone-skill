@@ -474,6 +474,23 @@ describe("round 3: JSON values with escapes or the other kind of quote", () => {
   });
 });
 
+describe("round 3: 密码 with only a space before the value", () => {
+  test.each([
+    ["a date", "密码 2024-12-08 改过"],
+    ["a word followed by 报错", "密码 error123 报错"],
+    ["a word followed by 过期了", "密码 token2024 过期了"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+
+  test.each([
+    ["a value followed by other words", "密码 FakePass0000 记一下", "[SECRET_REDACTED] 记一下"],
+    ["a value at the end", "密码 FakePass0000", "[SECRET_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+});
+
 describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
   test.each([
     ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],

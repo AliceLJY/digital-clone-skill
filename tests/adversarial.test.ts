@@ -43,8 +43,8 @@ const KNOWN_GAPS = new Set<string>([
   "cn-addr-k08", "cn-addr-k09",
   // 密码：该打没打（6）
   "password-r15", "password-r16", "password-r17", "password-r22", "password-r23", "password-r24",
-  // 密码：不该打被打（4）
-  "password-k10", "password-k11", "password-k14", "password-k15",
+  // 密码：不该打被打（2）
+  "password-k10", "password-k11",
   // 密钥：该打没打（5）
   "key-r15", "key-r16", "key-r19", "key-r20", "key-r22",
   // Basic 头：该打没打（2）
