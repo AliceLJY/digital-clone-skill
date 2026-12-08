@@ -179,13 +179,11 @@ const KEPT = [
   // Chinese road without a house number, or a number with no administrative
   // area, is not treated as an address.
   "朝阳区建国路",
-  "中山路10号",
   "广州市区走了10号线",
   // English: lowercase street names are not recognised (see README).
   "123 main street",
   "PO Box 12",
   "幸福小区5栋302",
-  "市场部在中山路10号开会",
 ];
 
 describe("does not touch ordinary numbers and words", () => {
@@ -406,6 +404,29 @@ describe("round 2: mobile numbers without catching rows and columns of numbers",
     // Trade-off: with no phone word or +86, a spaced 3-4-4 cannot be told
     // apart from three numbers, so it is left alone.
     ["spaced 3-4-4 with no phone word", "138 0013 8000"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
+describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
+  test.each([
+    ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],
+    ["sentence starting with 市场", "市场部在中山路10号开会", "市场部在[ADDRESS_REDACTED]开会"],
+    ["sentence starting with 区别", "区别在于新店开在和平街12号", "区别在于新店开在[ADDRESS_REDACTED]"],
+    ["sentence starting with 县城里的", "县城里的老店在中山路10号", "县城里的老店在[ADDRESS_REDACTED]"],
+    ["full address after 我家在", "我家在某某省某某市某某区某某路100号", "我家在[ADDRESS_REDACTED]"],
+    ["neighbourhood between district and road", "地址：某某市某某区某某新城某某路10号", "地址：[ADDRESS_REDACTED]"],
+    ["bare road and number", "中山路10号", "[ADDRESS_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["road with no number", "朝阳区建国路"],
+    ["metro line", "坐地铁2号线到市区"],
+    ["road word with no number right after", "这条路很长，12号再走"],
+    ["district words with no road", "市区县城都去过，12号见"],
   ])("keeps %s", (_label, input) => {
     expect(redact(input)).toBe(input);
   });

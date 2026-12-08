@@ -176,17 +176,94 @@ const STREET_SUFFIX_ALT = STREET_SUFFIXES.flatMap((s) => [s, s.toLowerCase(), s.
   .filter((s, i, all) => all.indexOf(s) === i)
   .join("|");
 
-// Chinese address: one to three administrative units (省/市/区/县 ...), an
-// optional neighbourhood, a road (路/街/巷/弄 ...), a house number ending in 号,
-// and optional building/unit/room parts.
-const CN_ADMIN = `${CJK}{1,4}?(?:特别行政区|自治区|自治州|省|市|地区|盟|区|县|旗)`;
-const CN_ROAD = `${CJK}{1,10}?(?:大街|大道|胡同|路|街|巷|弄)`;
-const CN_ADDRESS = `(?=[\\u3400-\\u9fffA-Za-z0-9]{2,45}?(?:大街|大道|胡同|路|街|巷|弄)${D})(?:${CN_ADMIN}){1,3}[\\u3400-\\u9fffA-Za-z0-9]{0,8}?${CN_ROAD}${D}{1,5}(?:[-之]${D}{1,5})?号` +
-  `(?:大院|院)?(?:${D}{1,5}(?:号楼|号院|栋|幢|座|单元|室|层|楼|号|户)){0,6}`;
-const CN_ADDRESS_ANCHORED = new RegExp(`^${CN_ADDRESS}`);
+// Chinese address, found from the road outwards so it never swallows the
+// sentence in front of it:
+//
+// 1. Find a road suffix (路/街/巷/弄/大街/大道/胡同) followed by a house number
+//    ending in 号, with optional building/unit/room parts after it.
+// 2. Walk back from the suffix over the road name: 2-10 Chinese characters,
+//    stopping at a function word (的/在/到/旁/了 ...) or at a character that ends
+//    an administrative unit (省/市/区/县/镇 ...).
+// 3. Walk back over up to four administrative units, each 2-7 Chinese
+//    characters ending in 省/市/区/县/镇 (or 自治区, 特别行政区 ...), none of
+//    them a function word (的/在/到/和/旁 ...).
+//
+// With no administrative unit only the road name and house number are
+// redacted, so "超市旁边的小吃店搬到和平街12号了" keeps "超市旁边的小吃店搬到".
+// Every step looks at a bounded number of characters, so the rule is linear.
+const CN_ROAD_SUFFIX = /(?:大街|大道|胡同|路|街|巷|弄)/g;
+const CN_HOUSE_NUMBER = new RegExp(
+  `${D}{1,5}(?:[-之]${D}{1,5})?号(?:大院|院)?(?:${D}{1,5}(?:号楼|号院|栋|幢|座|单元|室|层|楼|号|户)){0,6}`,
+  "y",
+);
+const CN_ADMIN_SUFFIXES = ["特别行政区", "自治区", "自治州", "地区", "省", "市", "区", "县", "镇", "旗", "盟"];
+/** Characters that end an administrative unit; never part of a road name. */
+const CN_ADMIN_SUFFIX_CHARS = new Set("省市区县镇旗盟");
+/** Function words that end a road name when walking back. */
+const CN_FUNCTION_ROAD = new Set("的在到旁了是去住从把被给我你他她它这那们个吗呢吧啊于");
+/** Function words that end an administrative unit's name when walking back. */
+const CN_FUNCTION_ADMIN = new Set([...CN_FUNCTION_ROAD, ..."和与及或就也都还又着过向往对跟"]);
+const isCjk = (ch: string | undefined) => ch !== undefined && /[㐀-鿿]/.test(ch);
 // Words that often stand right before an address in a sentence but do not
 // start any place name ("住在北京市..."); trimmed from the front of a match.
 const CN_LEADING_WORD = /^(?:我家|我们|我|住在|住|位于|搬到|寄到|送到|发到|去了|来到|到了|在|到|去|是|为|了|的)/;
+
+/** Start of the road name ending right before `suffixAt`, or -1 if there is none. */
+function cnRoadNameStart(text: string, suffixAt: number): number {
+  let i = suffixAt;
+  while (i > 0 && suffixAt - i < 10) {
+    const ch = text[i - 1];
+    if (!isCjk(ch) || CN_FUNCTION_ROAD.has(ch) || CN_ADMIN_SUFFIX_CHARS.has(ch)) break;
+    i--;
+  }
+  return suffixAt - i >= 2 ? i : -1;
+}
+
+/** Start of the administrative units ending right before `end` (or `end` itself). */
+function cnAdminStart(text: string, end: number, floor: number): number {
+  let start = end;
+  for (let unit = 0; unit < 4; unit++) {
+    const suffix = CN_ADMIN_SUFFIXES.find((s) => text.startsWith(s, start - s.length));
+    if (!suffix) break;
+    const nameEnd = start - suffix.length;
+    let i = nameEnd;
+    while (i > floor && nameEnd - i < 7) {
+      const ch = text[i - 1];
+      if (!isCjk(ch) || CN_FUNCTION_ADMIN.has(ch) || CN_ADMIN_SUFFIX_CHARS.has(ch)) break;
+      i--;
+    }
+    if (nameEnd - i < 2) break;
+    start = i;
+  }
+  return start;
+}
+
+function redactChineseAddresses(text: string): SanitizationResult<string> {
+  let out = "";
+  let count = 0;
+  let copied = 0;
+  CN_ROAD_SUFFIX.lastIndex = 0;
+  for (let m = CN_ROAD_SUFFIX.exec(text); m; m = CN_ROAD_SUFFIX.exec(text)) {
+    const suffixAt = m.index;
+    if (suffixAt < copied) continue;
+    CN_HOUSE_NUMBER.lastIndex = suffixAt + m[0].length;
+    const house = CN_HOUSE_NUMBER.exec(text);
+    if (!house) continue;
+    const roadStart = cnRoadNameStart(text, suffixAt);
+    if (roadStart < copied || roadStart < 0) continue;
+    let start = cnAdminStart(text, roadStart, copied);
+    for (let lead = CN_LEADING_WORD.exec(text.slice(start, suffixAt)); lead; lead = CN_LEADING_WORD.exec(text.slice(start, suffixAt))) {
+      if (suffixAt - (start + lead[0].length) < 2) break;
+      start += lead[0].length;
+    }
+    const end = CN_HOUSE_NUMBER.lastIndex;
+    out += text.slice(copied, start) + "[ADDRESS_REDACTED]";
+    copied = end;
+    count++;
+    CN_ROAD_SUFFIX.lastIndex = end;
+  }
+  return { value: count ? out + text.slice(copied) : text, count };
+}
 
 const SENSITIVE_PATTERNS: SensitiveRule[] = [
   {
@@ -291,21 +368,7 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     redact: (_match, groups) => `${groups[0]}${groups[1]}[PHONE_REDACTED]`,
   },
   // Chinese street address down to the house number.
-  {
-    regex: new RegExp(CN_ADDRESS, "g"),
-    replacement: "[ADDRESS_REDACTED]",
-    redact: (match) => {
-      let prefix = "";
-      let rest = match;
-      for (let lead = CN_LEADING_WORD.exec(rest); lead; lead = CN_LEADING_WORD.exec(rest)) {
-        const next = rest.slice(lead[0].length);
-        if (!CN_ADDRESS_ANCHORED.test(next)) break;
-        prefix += lead[0];
-        rest = next;
-      }
-      return `${prefix}[ADDRESS_REDACTED]`;
-    },
-  },
+  { apply: redactChineseAddresses },
   // English street address: house number, one to four capitalised (or CJK,
   // or ordinal like 5th) name words on the same line, and a whole-word street
   // suffix. "Read 3 books last week" no longer matches.
