@@ -348,3 +348,38 @@ describe("performance", () => {
     expect(performance.now() - start).toBeLessThan(2_000);
   });
 });
+
+// Round 2 ---------------------------------------------------------------------
+// Public card-network test number (Stripe/Visa test card), passes Luhn.
+const TEST_CARD = "4242424242424242";
+const TEST_CARD_GROUPED = "4242 4242 4242 4242";
+
+describe("round 2: grouped card numbers next to other numbers", () => {
+  test.each([
+    ["expiry after the card", `卡号 ${TEST_CARD_GROUPED} 12/28`, "卡号 [CARD_REDACTED] 12/28"],
+    ["expiry month after the card, space only", `卡号 ${TEST_CARD_GROUPED} 12 28`, "卡号 [CARD_REDACTED] 12 28"],
+    ["amount before the card", `金额 2000 ${TEST_CARD_GROUPED}`, "金额 2000 [CARD_REDACTED]"],
+    ["amount before and expiry after", `2000 ${TEST_CARD_GROUPED} 12/28`, "2000 [CARD_REDACTED] 12/28"],
+    ["dash-grouped card with a dashed amount before", `1000-${TEST_CARD.slice(0, 4)}-4242-4242-4242`, "1000-[CARD_REDACTED]"],
+    ["two cards in one run", `${TEST_CARD_GROUPED} ${TEST_CARD_GROUPED}`, "[CARD_REDACTED] [CARD_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["four-digit groups that fail Luhn", "4242 4242 4242 4241 12/28"],
+    ["short groups of digits", "价格 123 4567 890"],
+    ["single digits", "1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6"],
+    ["dates and times", "2026 12 08 0610 0611"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+
+  test("many four-digit groups in one run stay fast", () => {
+    const text = `${TEST_CARD_GROUPED} `.repeat(25_000);
+    const start = performance.now();
+    const out = redact(text);
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(out).not.toContain("4242");
+  }, 30_000);
+});

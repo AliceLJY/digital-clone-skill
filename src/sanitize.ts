@@ -21,7 +21,7 @@ export interface SanitizationResult<T> {
   count: number;
 }
 
-interface SensitiveRule {
+interface RegexRule {
   regex: RegExp;
   replacement: string;
   /**
@@ -30,6 +30,13 @@ interface SensitiveRule {
    */
   redact?: (match: string, groups: string[]) => string | null;
 }
+
+/** A rule written as code, for formats a single regex cannot handle well. */
+interface CodeRule {
+  apply: (text: string) => SanitizationResult<string>;
+}
+
+type SensitiveRule = RegexRule | CodeRule;
 
 // ASCII and fullwidth digits.
 const D = "[0-9\\uFF10-\\uFF19]";
@@ -70,6 +77,72 @@ function isLuhnCardNumber(raw: string): boolean {
     sum += digit;
   }
   return sum % 10 === 0;
+}
+
+/**
+ * A run of digit groups split by single spaces or dashes, such as
+ * "2000 6222 0000 0000 0000 004 12" (an amount, a card, an expiry month).
+ * Matching the whole run and checking it as one number would fail Luhn and
+ * let the card through, so the run is cut at its group boundaries instead:
+ *
+ * - A run with no separator is a card when it has 16-19 digits and passes Luhn.
+ * - Otherwise every window of 4 or 5 consecutive groups whose groups are four
+ *   digits each (the last may have 1-4) and that holds 16-19 digits is a
+ *   candidate when it passes Luhn.
+ * - Candidates are taken longest first; between two of the same length, one
+ *   whose ends sit at the run's ends or next to a group that is not four
+ *   digits wins. Taken windows never overlap.
+ *
+ * Digits outside the taken windows stay as they are. Returns null when
+ * nothing in the run is a card.
+ */
+function redactCardRun(run: string): string | null {
+  const groups = run.split(/[ -]/);
+  const seps = run.match(/[ -]/g) ?? [];
+  const lengths = groups.map((g) => g.length);
+  if (groups.length === 1) return isLuhnCardNumber(run) ? "[CARD_REDACTED]" : null;
+
+  interface Window { from: number; to: number; digits: number; natural: number }
+  const candidates: Window[] = [];
+  for (let from = 0; from < groups.length; from++) {
+    let digits = 0;
+    for (let to = from; to < groups.length && to < from + 5; to++) {
+      const len = lengths[to];
+      digits += len;
+      const count = to - from + 1;
+      if (count >= 4 && digits >= 16 && digits <= 19 && len >= 1 && len <= 4 && isLuhnCardNumber(groups.slice(from, to + 1).join(""))) {
+        const naturalStart = from === 0 || lengths[from - 1] !== 4 ? 1 : 0;
+        const naturalEnd = to === groups.length - 1 || lengths[to + 1] !== 4 ? 1 : 0;
+        candidates.push({ from, to, digits, natural: naturalStart + naturalEnd });
+      }
+      // Only the last group of a card may be shorter than four digits.
+      if (len !== 4) break;
+    }
+  }
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => b.digits - a.digits || b.natural - a.natural || a.from - b.from);
+  const taken: Window[] = [];
+  const used = new Array<boolean>(groups.length).fill(false);
+  for (const c of candidates) {
+    let free = true;
+    for (let g = c.from; g <= c.to; g++) if (used[g]) free = false;
+    if (!free) continue;
+    for (let g = c.from; g <= c.to; g++) used[g] = true;
+    taken.push(c);
+  }
+  taken.sort((a, b) => a.from - b.from);
+
+  let out = "";
+  let i = 0;
+  for (const t of taken) {
+    for (; i < t.from; i++) out += groups[i] + seps[i];
+    out += "[CARD_REDACTED]";
+    i = t.to + 1;
+    if (i < groups.length) out += seps[t.to];
+  }
+  for (; i < groups.length; i++) out += groups[i] + (i < seps.length ? seps[i] : "");
+  return out;
 }
 
 const STREET_SUFFIXES = [
@@ -158,12 +231,12 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     replacement: "[ID_REDACTED]",
     redact: (match) => (isValidMainlandId(match) ? "[ID_REDACTED]" : null),
   },
-  // Bank card: 16-19 digits, written together or in groups of four, that
-  // pass the Luhn check.
+  // Bank card: 16-19 digits that pass the Luhn check, written together or in
+  // groups of four. See redactCardRun for numbers next to other numbers.
   {
-    regex: new RegExp(`${NOT_D_BEFORE}(?:${D}{16,19}|${D}{4}(?:[ -]${D}{4}){3}(?:[ -]?${D}{1,3})?)${NOT_D_AFTER}`, "g"),
+    regex: new RegExp(`${NOT_D_BEFORE}${D}+(?:[ -]${D}+)*`, "g"),
     replacement: "[CARD_REDACTED]",
-    redact: (match) => (isLuhnCardNumber(match) ? "[CARD_REDACTED]" : null),
+    redact: (match) => redactCardRun(match),
   },
   // Mainland mobile: optional +86 / 0086 prefix, 11 digits written together,
   // as 3-4-4 split by spaces or dashes, or broken by line breaks.
@@ -226,7 +299,14 @@ export function sanitizeSensitiveText(text: string): SanitizationResult<string> 
   let count = 0;
   let value = text;
 
-  for (const { regex, replacement, redact } of SENSITIVE_PATTERNS) {
+  for (const rule of SENSITIVE_PATTERNS) {
+    if ("apply" in rule) {
+      const result = rule.apply(value);
+      value = result.value;
+      count += result.count;
+      continue;
+    }
+    const { regex, replacement, redact } = rule;
     value = value.replace(regex, (match: string, ...rest: unknown[]) => {
       // rest = [...groups, offset, input(, namedGroups)]
       const groups = rest.slice(0, rest.findIndex((item) => typeof item === "number")) as string[];
