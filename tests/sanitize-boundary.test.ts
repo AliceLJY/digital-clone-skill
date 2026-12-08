@@ -542,3 +542,24 @@ describe("round 2: more mobile number forms", () => {
     expect(redact(input)).toBe(input);
   });
 });
+
+describe("round 2: ID numbers", () => {
+  test.each([
+    ["letters right after the ID", `身份证${ID_FAKE}abc`, "身份证[ID_REDACTED]abc"],
+    ["a letter right after an ID ending in X", `${ID_FAKE_X}a`, "[ID_REDACTED]a"],
+    ["29 February in a leap year", "990101200002290011", "[ID_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  // Each of these has a valid check digit; only the birth date is wrong.
+  test.each([
+    ["month 13", "990101199013010016"],
+    ["30 February", "990101199002300018"],
+    ["31 April", "990101199004310068"],
+    ["29 February 1900 (not a leap year)", "990101190002290015"],
+    ["born in 1899", "990101189901010015"],
+  ])("keeps an ID with %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});

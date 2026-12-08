@@ -56,7 +56,9 @@ function isValidMainlandId(raw: string): boolean {
   const year = Number(id.slice(6, 10));
   const month = Number(id.slice(10, 12));
   const day = Number(id.slice(12, 14));
-  if (year < 1900 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  if (year < 1900 || year > 2099 || month < 1 || month > 12 || day < 1) return false;
+  // A real calendar day: no 31 April, 30 February or 29 February 2023.
+  if (day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return false;
   const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
   let sum = 0;
   for (let i = 0; i < 17; i++) sum += Number(id[i]) * weights[i];
@@ -378,10 +380,11 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     replacement: "[EMAIL_REDACTED]",
   },
   // Mainland ID number: 18 characters (6-8-4 groups may be split by one space
-  // or dash), valid birth date and valid check digit. 15-digit IDs are not
-  // handled.
+  // or dash), a real birth date (1900-2099) and a valid check digit. A letter
+  // right after it does not stop the match ("990101199001010019abc").
+  // 15-digit IDs are not handled.
   {
-    regex: new RegExp(`${NOT_D_BEFORE}[1-9\\uFF11-\\uFF19]${D}{5}[ -]?${D}{8}[ -]?${D}{3}[0-9\\uFF10-\\uFF19XxＸｘ]${NOT_D_AFTER}(?![A-Za-z])`, "g"),
+    regex: new RegExp(`${NOT_D_BEFORE}[1-9\\uFF11-\\uFF19]${D}{5}[ -]?${D}{8}[ -]?${D}{3}[0-9\\uFF10-\\uFF19XxＸｘ]${NOT_D_AFTER}`, "g"),
     replacement: "[ID_REDACTED]",
     redact: (match) => (isValidMainlandId(match) ? "[ID_REDACTED]" : null),
   },
