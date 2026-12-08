@@ -461,8 +461,9 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
       ? "[API_KEY_REDACTED]"
       : null),
   },
-  // Stripe-style secret keys.
-  { regex: /\bsk_(?:live|test)_[A-Za-z0-9]{8,}\b/g, replacement: "[API_KEY_REDACTED]" },
+  // Stripe-style secret keys: secret sk_, restricted rk_ and webhook signing
+  // whsec_, in any case (SK_LIVE_ also). Publishable pk_ keys are public.
+  { regex: /\b(?:(?:sk|rk)_(?:live|test)_|whsec_)[A-Za-z0-9]{8,}\b/gi, replacement: "[API_KEY_REDACTED]" },
   // JSON / dict style: "password": "VALUE", 'api_key': 'VALUE',
   // "Authorization": "Basic VALUE". The key must end in a secret word; only
   // the value is replaced, the key, quotes and a Basic/Bearer word stay. The

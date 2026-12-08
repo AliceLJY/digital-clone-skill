@@ -551,6 +551,25 @@ describe("round 3: cards split by double spaces or dots", () => {
   });
 });
 
+describe("round 3: more Stripe-style key prefixes", () => {
+  test.each([
+    ["a restricted rk_live_ key", A("rk_", "live_", "EXAMPLE", "0000000000")],
+    ["a restricted rk_test_ key", A("rk_", "test_", "EXAMPLE", "0000000000")],
+    ["a webhook whsec_ secret", A("wh", "sec_", "EXAMPLE", "0000000000")],
+    ["an uppercase SK_LIVE_ key", A("SK_", "LIVE_", "EXAMPLE", "0000000000")],
+  ])("redacts %s", (_label, input) => {
+    expect(redact(input)).toBe("[API_KEY_REDACTED]");
+  });
+
+  test.each([
+    ["a publishable pk_live_ key", A("pk_", "live_", "EXAMPLE", "0000000000")],
+    ["a whsec_ word too short to be a key", "whsec_short"],
+    ["whsec_ inside a longer name", A("my_", "wh", "sec_", "EXAMPLE", "0000000000")],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],
