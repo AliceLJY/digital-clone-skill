@@ -88,7 +88,7 @@ function isLuhnCardNumber(raw: string): boolean {
 
 /**
  * A run of digit groups split by single spaces or dashes, such as
- * "2000 6222 0000 0000 0000 004 12" (an amount, a card, an expiry month).
+ * "2000 9000 0000 0000 0000 001 12" (an amount, a card, an expiry month).
  * Matching the whole run and checking it as one number would fail Luhn and
  * let the card through, so the run is cut at its group boundaries instead:
  *
@@ -438,8 +438,8 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     regex: /(?<![\d-])0[1-9]\d{1,2}-\d{7,8}(?![\d-])/g,
     replacement: "[PHONE_REDACTED]",
   },
-  // North American number written with separators: 415-555-2671,
-  // (415) 555-2671, +1 415.555.2671. Bare 10-digit runs are left alone.
+  // North American number written with separators: 415-555-0123,
+  // (415) 555-0123, +1 415.555.0123. Bare 10-digit runs are left alone.
   {
     regex: /(?<![\d+])(?:\+?1[-. \t]?)?(?:\(\d{3}\)[ \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}(?!\d)/g,
     replacement: "[PHONE_REDACTED]",
