@@ -1,0 +1,5 @@
+# Fixtures that carry a byte order mark or CRLF line endings on purpose.
+# Keep them byte-for-byte: no line-ending conversion on checkout or commit.
+tests/fixtures/boundary/cc-bom-crlf/** -text
+tests/fixtures/boundary/gemini-bom/** -text
+tests/fixtures/boundary/memory-crlf/** -text

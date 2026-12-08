@@ -2,8 +2,8 @@
  * Configuration management for Digital Clone
  */
 
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 
 export interface CloneConfig {
@@ -91,6 +91,47 @@ function applyEnvOverrides(config: CloneConfig): CloneConfig {
   return config;
 }
 
+/** A config file exists but cannot be used. Nothing should fall back to defaults. */
+export class ConfigError extends Error {
+  constructor(readonly path: string, readonly reason: string) {
+    super(`Config file ${path} could not be used: ${reason}. Fix or remove it; nothing was changed.`);
+    this.name = "ConfigError";
+  }
+}
+
+/** Read and check one config file. Throws ConfigError when it cannot be used. */
+function readConfigFile(path: string): Record<string, any> {
+  const absolute = resolve(path);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (err: any) {
+    throw new ConfigError(absolute, `cannot read it (${err?.code ?? err?.message ?? err})`);
+  }
+  // Editors on Windows often save JSON with a byte order mark.
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err: any) {
+    throw new ConfigError(absolute, `not valid JSON (${err?.message ?? err})`);
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new ConfigError(absolute, "the top level must be a JSON object");
+  }
+  const sources = (raw as Record<string, any>).sources;
+  if (sources !== undefined && (typeof sources !== "object" || sources === null || Array.isArray(sources))) {
+    throw new ConfigError(absolute, `"sources" must be an object`);
+  }
+  return raw as Record<string, any>;
+}
+
+/**
+ * Load the first config file that exists: the given path, ./config.json, then
+ * ~/.config/digital-clone/config.json. Defaults are used only when none
+ * exists. A file that exists but cannot be used throws ConfigError rather than
+ * being skipped, so a typo never silently turns into the default sources.
+ */
 export function loadConfig(configPath?: string): CloneConfig {
   const paths = [
     configPath,
@@ -100,21 +141,49 @@ export function loadConfig(configPath?: string): CloneConfig {
 
   for (const p of paths) {
     if (existsSync(p)) {
-      try {
-        const raw = JSON.parse(readFileSync(p, "utf-8"));
-        return applyEnvOverrides({ ...DEFAULT_CONFIG, ...raw, sources: { ...DEFAULT_CONFIG.sources, ...raw.sources } });
-      } catch {
-        // Skip malformed config
-      }
+      const raw = readConfigFile(p);
+      return applyEnvOverrides({ ...DEFAULT_CONFIG, ...raw, sources: { ...DEFAULT_CONFIG.sources, ...raw.sources } });
     }
   }
 
   return applyEnvOverrides(DEFAULT_CONFIG);
 }
 
+/**
+ * Why a source has no usable path, in words the user can act on, or null when
+ * resolveSourcePath finds one.
+ */
+export function sourcePathProblem(config: CloneConfig, source: string): string | null {
+  const src = config.sources[source as keyof typeof config.sources];
+  if (!src) return `${source}: not in config`;
+  if (!src.enabled) return `${source}: disabled in config`;
+  if (typeof src.path !== "string" || !src.path.trim()) {
+    return `${source}: enabled in config but has no "path"`;
+  }
+  if (src.path === "auto") {
+    return resolveSourcePath(config, source) ? null : `${source}: "path" is "auto" but no default directory was found`;
+  }
+  if (resolveSourcePath(config, source)) return null;
+  const resolved = expandHome(src.path);
+  return existsSync(resolved)
+    ? `${source}: "path" is not a directory: ${resolved}`
+    : `${source}: directory not found: ${resolved}`;
+}
+
+/** True when `path` exists and is a directory (following symlinks). */
+export function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export function resolveSourcePath(config: CloneConfig, source: string): string | null {
   const src = config.sources[source as keyof typeof config.sources];
   if (!src || !src.enabled) return null;
+  // An enabled entry without a path (e.g. {"enabled": true}) has nothing to scan.
+  if (typeof src.path !== "string" || !src.path.trim()) return null;
 
   if (src.path === "auto") {
     if (source === "cc") return detectCCTranscriptDir();
@@ -123,5 +192,6 @@ export function resolveSourcePath(config: CloneConfig, source: string): string |
   }
 
   const resolved = expandHome(src.path);
-  return existsSync(resolved) ? resolved : null;
+  // A file where a directory is expected has nothing to scan.
+  return isDirectory(resolved) ? resolved : null;
 }
