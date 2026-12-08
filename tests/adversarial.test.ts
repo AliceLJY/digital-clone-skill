@@ -64,8 +64,6 @@ const KNOWN_GAPS = new Set<string>([
   "ten-digit-k10",
   // 规则相互作用：不该打被打（2）
   "interplay-k07", "interplay-k08",
-  // 连写卡号紧邻数字：该打没打（6）
-  "card-adjacent-r01", "card-adjacent-r02", "card-adjacent-r03", "card-adjacent-r04", "card-adjacent-r05", "card-adjacent-r06",
   // 手机号列与邻行数字：该打没打（5）
   "phone-column-r01", "phone-column-r02", "phone-column-r03", "phone-column-r04", "phone-column-r05",
   // 无电话词的空格手机号：该打没打（5）

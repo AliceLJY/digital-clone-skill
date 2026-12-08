@@ -95,7 +95,9 @@ function isLuhnCardNumber(raw: string): boolean {
  * - A run with no separator is a card when it has 16-19 digits and passes Luhn.
  * - Otherwise every window of 4 or 5 consecutive groups whose groups are four
  *   digits each (the last may have 1-4) and that holds 16-19 digits is a
- *   candidate when it passes Luhn.
+ *   candidate when it passes Luhn, and so is any single group of 16-19 digits
+ *   that passes Luhn (a card written together, next to an expiry date, a
+ *   security code or an amount).
  * - Candidates are taken longest first; between two of the same length, one
  *   whose ends sit at the run's ends or next to a group that is not four
  *   digits wins. Taken windows never overlap.
@@ -117,7 +119,12 @@ function redactCardRun(run: string): string | null {
       const len = lengths[to];
       digits += len;
       const count = to - from + 1;
-      if (count >= 4 && digits >= 16 && digits <= 19 && len >= 1 && len <= 4 && isLuhnCardNumber(groups.slice(from, to + 1).join(""))) {
+      const grouped = count >= 4 && len >= 1 && len <= 4;
+      // A card written without separators next to another number
+      // ("9000123456789016 12/28", "转 5000 9000987654321099"): the one group
+      // is the whole candidate.
+      const compact = count === 1 && len >= 16 && len <= 19;
+      if ((grouped || compact) && digits >= 16 && digits <= 19 && isLuhnCardNumber(groups.slice(from, to + 1).join(""))) {
         const naturalStart = from === 0 || lengths[from - 1] !== 4 ? 1 : 0;
         const naturalEnd = to === groups.length - 1 || lengths[to + 1] !== 4 ? 1 : 0;
         candidates.push({ from, to, digits, natural: naturalStart + naturalEnd });
