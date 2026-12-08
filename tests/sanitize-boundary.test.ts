@@ -445,6 +445,24 @@ describe("round 3: a spaced 3-4-4 mobile number with no phone word", () => {
   });
 });
 
+describe("round 3: four-digit windows inside a row of numbers", () => {
+  test.each([
+    ["a window in the middle of six years", "年份 1961 1962 1963 1964 1965 1966"],
+    ["a window in the middle of eight numbers", "数值 6500 5090 9227 6691 7184 5796 5810 3843 等"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+
+  test.each([
+    ["two grouped cards one after another", `${TEST_CARD_GROUPED} ${TEST_CARD_GROUPED}`, "[CARD_REDACTED] [CARD_REDACTED]"],
+    ["three grouped cards one after another (the middle one is found from its neighbours)", `${TEST_CARD_GROUPED} ${TEST_CARD_GROUPED} ${TEST_CARD_GROUPED}`, "[CARD_REDACTED] [CARD_REDACTED] [CARD_REDACTED]"],
+    ["a grouped card after an amount", `转 5000 ${TEST_CARD_GROUPED} 收`, "转 5000 [CARD_REDACTED] 收"],
+    ["a grouped card before an expiry month", `${TEST_CARD_GROUPED} 12`, "[CARD_REDACTED] 12"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+});
+
 describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
   test.each([
     ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],

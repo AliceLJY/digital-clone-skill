@@ -98,6 +98,12 @@ function isLuhnCardNumber(raw: string): boolean {
  *   candidate when it passes Luhn, and so is any single group of 16-19 digits
  *   that passes Luhn (a card written together, next to an expiry date, a
  *   security code or an amount).
+ * - A window of groups must have at least one end at the run's edge, next
+ *   to a group that is not four digits, or next to a card already taken:
+ *   inside a row of four-digit numbers ("6500 5090 9227 6691 7184 5796") a
+ *   window in the middle is a run of numbers, not a card, while several
+ *   cards written one after another are all found. Exactly four four-digit
+ *   groups on their own are a card whenever they pass Luhn, as before.
  * - Candidates are taken longest first; between two of the same length, one
  *   whose ends sit at the run's ends or next to a group that is not four
  *   digits wins. Taken windows never overlap.
@@ -127,7 +133,7 @@ function redactCardRun(run: string): string | null {
       if ((grouped || compact) && digits >= 16 && digits <= 19 && isLuhnCardNumber(groups.slice(from, to + 1).join(""))) {
         const naturalStart = from === 0 || lengths[from - 1] !== 4 ? 1 : 0;
         const naturalEnd = to === groups.length - 1 || lengths[to + 1] !== 4 ? 1 : 0;
-        candidates.push({ from, to, digits, natural: naturalStart + naturalEnd });
+        candidates.push({ from, to, digits, natural: compact ? 2 : naturalStart + naturalEnd });
       }
       // Only the last group of a card may be shorter than four digits.
       if (len !== 4) break;
@@ -135,16 +141,35 @@ function redactCardRun(run: string): string | null {
   }
   if (candidates.length === 0) return null;
 
-  candidates.sort((a, b) => b.digits - a.digits || b.natural - a.natural || a.from - b.from);
+  const longestFirst = (a: Window, b: Window) => b.digits - a.digits || b.natural - a.natural || a.from - b.from;
   const taken: Window[] = [];
   const used = new Array<boolean>(groups.length).fill(false);
-  for (const c of candidates) {
-    let free = true;
-    for (let g = c.from; g <= c.to; g++) if (used[g]) free = false;
-    if (!free) continue;
+  const queue: Window[] = [];
+  const take = (c: Window): boolean => {
+    for (let g = c.from; g <= c.to; g++) if (used[g]) return false;
     for (let g = c.from; g <= c.to; g++) used[g] = true;
     taken.push(c);
+    queue.push(c);
+    return true;
+  };
+  // Anchored windows first: at the run's edge or next to a group that is not
+  // four digits. A window with four-digit groups on both sides is only taken
+  // when it sits right next to a card already taken (several cards written
+  // one after another); otherwise it is a row of numbers, not a card.
+  for (const c of candidates.filter((w) => w.natural > 0).sort(longestFirst)) take(c);
+  const byFrom = new Map<number, Window[]>();
+  const byTo = new Map<number, Window[]>();
+  for (const c of [...candidates].sort(longestFirst)) {
+    if (!byFrom.has(c.from)) byFrom.set(c.from, []);
+    byFrom.get(c.from)!.push(c);
+    if (!byTo.has(c.to)) byTo.set(c.to, []);
+    byTo.get(c.to)!.push(c);
   }
+  for (let t = queue.pop(); t; t = queue.pop()) {
+    for (const c of byFrom.get(t.to + 1) ?? []) if (take(c)) break;
+    for (const c of byTo.get(t.from - 1) ?? []) if (take(c)) break;
+  }
+  if (taken.length === 0) return null;
   taken.sort((a, b) => a.from - b.from);
 
   let out = "";

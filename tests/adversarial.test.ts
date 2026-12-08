@@ -68,10 +68,6 @@ const KNOWN_GAPS = new Set<string>([
   "json-escape-r01", "json-escape-r02", "json-escape-r03", "json-escape-r04",
   // 英文地址大小写混合：该打没打（2）
   "en-addr-mixed-r01", "en-addr-mixed-r02",
-  // 一行多个四位数：不该打被打（4）
-  "four-digit-row-k02", "four-digit-row-k03", "four-digit-row-k06", "four-digit-row-k07",
-  // 连续年份：不该打被打（6）
-  "year-row-k01", "year-row-k02", "year-row-k03", "year-row-k04", "year-row-k05", "year-row-k06",
   // 小写非地址句子：不该打被打（9）
   "lower-prose-k01", "lower-prose-k02", "lower-prose-k03", "lower-prose-k04", "lower-prose-k05", "lower-prose-k06",
   "lower-prose-k07", "lower-prose-k08", "lower-prose-k09",
