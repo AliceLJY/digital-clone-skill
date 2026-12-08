@@ -383,3 +383,30 @@ describe("round 2: grouped card numbers next to other numbers", () => {
     expect(out).not.toContain("4242");
   }, 30_000);
 });
+
+describe("round 2: mobile numbers without catching rows and columns of numbers", () => {
+  test.each([
+    ["one line break inside", `电话138001\n38000`, "电话[PHONE_REDACTED]"],
+    ["spaced 3-4-4 after a phone word", "手机 138 0013 8000", "手机 [PHONE_REDACTED]"],
+    ["spaced 3-4-4 after +86", "+86 138 0013 8000", "[PHONE_REDACTED]"],
+    ["spaced 3-4-4 after an English phone word", "call me: 138 0013 8000", "call me: [PHONE_REDACTED]"],
+    ["dashed 3-4-4 with no phone word", "138-0013-8000", "[PHONE_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a column of small numbers (six lines, eleven digits)", "13\n50\n20\n10\n80\n6"],
+    ["a column where two lines add up to 11 digits", "12\n13800\n138000\n40\n50\n60"],
+    ["two line breaks inside eleven digits", "13\n8001\n38000"],
+    ["three numbers side by side", "150 2000 3000"],
+    ["a row of numbers after a phone word", "电话费 150 2000 3000 4000"],
+    ["a phone-shaped run after other numbers", "1000 2000 3000 138 0013 8000"],
+    ["3-3-5 spacing", "电话 138 001 38000"],
+    // Trade-off: with no phone word or +86, a spaced 3-4-4 cannot be told
+    // apart from three numbers, so it is left alone.
+    ["spaced 3-4-4 with no phone word", "138 0013 8000"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});

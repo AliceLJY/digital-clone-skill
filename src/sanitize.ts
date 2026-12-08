@@ -145,6 +145,29 @@ function redactCardRun(run: string): string | null {
   return out;
 }
 
+const MOBILE_FIRST = "[1\\uFF11]";
+const MOBILE_SECOND = "[3-9\\uFF13-\\uFF19]";
+/** +86 / 0086 written right before the number, with at most one space or dash. */
+const MOBILE_PREFIX = `(?<![0-9\\uFF10-\\uFF19+\\uFF0B])(?:[+\\uFF0B]|00|\\uFF10\\uFF10)(?:86|\\uFF18\\uFF16)[ \\t-]?`;
+const MOBILE_PREFIX_OR_EDGE = `(?:${MOBILE_PREFIX}|${NOT_D_BEFORE})`;
+/** 11 digits with at most one line break, which may fall after any digit. */
+const MOBILE_COMPACT = (() => {
+  const cells = [MOBILE_FIRST, MOBILE_SECOND, ...Array<string>(9).fill(D)];
+  const forms = [cells.join("")];
+  for (let k = 1; k < 11; k++) forms.push(cells.slice(0, k).join("") + "\\r?\\n" + cells.slice(k).join(""));
+  return `(?:${forms.join("|")})`;
+})();
+const MOBILE_DASHED = `${MOBILE_FIRST}${MOBILE_SECOND}${D}-${D}{4}-${D}{4}`;
+const MOBILE_SPACED = `${MOBILE_FIRST}${MOBILE_SECOND}${D}[ \\t]${D}{4}[ \\t]${D}{4}`;
+/** Not part of a column of numbers: no number on the line right before or after. */
+const MOBILE_NOT_IN_COLUMN_BEFORE = `(?<![0-9\\uFF10-\\uFF19][ \\t]{0,4}\\r?\\n)`;
+const MOBILE_NOT_IN_COLUMN_AFTER = `(?!\\r?\\n[ \\t]{0,4}[0-9\\uFF10-\\uFF19])`;
+/** No other number may sit right before or after a spaced or dashed form. */
+const MOBILE_SPACED_BEFORE = `(?<![0-9\\uFF10-\\uFF19][ \\t-]{0,2})`;
+const MOBILE_SPACED_AFTER = `(?![ \\t-]{0,2}[0-9\\uFF10-\\uFF19])`;
+/** A phone word up to 12 characters (no digits, no line break) before the number. */
+const MOBILE_CUE_BEFORE = `(?<=(?:电话|手机|号码|联系|微信|拨打|致电|打给|\\b(?:tel|phone|mobile|cell|call|contact|whatsapp)\\b)[^0-9\\uFF10-\\uFF19\\n]{0,12})`;
+
 const STREET_SUFFIXES = [
   "Street", "St", "Avenue", "Ave", "Road", "Rd", "Boulevard", "Blvd", "Drive", "Dr",
   "Lane", "Ln", "Court", "Ct", "Way", "Place", "Pl", "Terrace", "Highway", "Hwy",
@@ -238,17 +261,17 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     replacement: "[CARD_REDACTED]",
     redact: (match) => redactCardRun(match),
   },
-  // Mainland mobile: optional +86 / 0086 prefix, 11 digits written together,
-  // as 3-4-4 split by spaces or dashes, or broken by line breaks.
-  {
-    regex: new RegExp(
-      `${NOT_D_BEFORE}(?:(?:[+＋]|00|００)(?:86|８６)[ \\t-]?)?[1１]` +
-        `(?:[3-9\\uFF13-\\uFF19]${D}[ \\t-]?${D}{4}[ \\t-]?${D}{4}|(?:\\r?\\n)?[3-9\\uFF13-\\uFF19](?:(?:\\r?\\n)?${D}){9})` +
-        NOT_D_AFTER,
-      "g",
-    ),
-    replacement: "[PHONE_REDACTED]",
-  },
+  // Mainland mobile: optional +86 / 0086 prefix, then 11 digits written
+  // together (at most one line break anywhere inside, and not inside a
+  // column of numbers), or 3-4-4 split by
+  // dashes, or 3-4-4 split by spaces. The spaced form must have no other
+  // number right before or after it (so "150 2000 3000 4000" is a row of
+  // numbers, not a phone), and needs a +86 prefix or a phone word shortly
+  // before it, because "150 2000 3000" alone reads just as well as three
+  // amounts.
+  { regex: new RegExp(`${MOBILE_NOT_IN_COLUMN_BEFORE}${MOBILE_PREFIX_OR_EDGE}${MOBILE_COMPACT}${NOT_D_AFTER}${MOBILE_NOT_IN_COLUMN_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
+  { regex: new RegExp(`${MOBILE_PREFIX_OR_EDGE}${MOBILE_DASHED}${MOBILE_SPACED_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
+  { regex: new RegExp(`(?:${MOBILE_PREFIX}|${MOBILE_CUE_BEFORE}${MOBILE_SPACED_BEFORE})${MOBILE_SPACED}${MOBILE_SPACED_AFTER}`, "gi"), replacement: "[PHONE_REDACTED]" },
   // Mainland landline with a dashed area code: 020-12345678, 0755-1234567.
   {
     regex: /(?<![\d-])0[1-9]\d{1,2}-\d{7,8}(?![\d-])/g,
