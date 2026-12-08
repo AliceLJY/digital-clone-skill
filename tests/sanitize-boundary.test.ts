@@ -414,6 +414,10 @@ describe("round 2: Chinese addresses do not swallow the sentence in front", () =
     ["full address after 我家在", "我家在某某省某某市某某区某某路100号", "我家在[ADDRESS_REDACTED]"],
     ["neighbourhood between district and road", "地址：某某市某某区某某新城某某路10号", "地址：[ADDRESS_REDACTED]"],
     ["bare road and number", "中山路10号", "[ADDRESS_REDACTED]"],
+    ["超市 with a district", "超市旁边的小吃店搬到某某区和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],
+    ["市场 with a district", "市场部在某某区建国路88号开会", "市场部在[ADDRESS_REDACTED]开会"],
+    ["区别 with a district", "区别在于新店开在某某区和平街12号", "区别在于新店开在[ADDRESS_REDACTED]"],
+    ["县城里的 with a county", "县城里的老店在某某县某某路1号", "县城里的老店在[ADDRESS_REDACTED]"],
   ])("%s", (_label, input, output) => {
     expect(redact(input)).toBe(output);
   });
