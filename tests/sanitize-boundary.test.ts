@@ -519,3 +519,26 @@ describe("round 2: English addresses", () => {
     expect(redact(input)).toBe(input);
   });
 });
+
+describe("round 2: more mobile number forms", () => {
+  test.each([
+    ["bare 86 prefix", `电话86${PHONE}`, "电话[PHONE_REDACTED]"],
+    ["bare 86 prefix and a space", `电话 86 ${PHONE}`, "电话 [PHONE_REDACTED]"],
+    ["dots", "电话 138.0013.8000", "电话 [PHONE_REDACTED]"],
+    ["double spaces", "电话 138  0013  8000", "电话 [PHONE_REDACTED]"],
+    ["fullwidth dashes", "电话 138－0013－8000", "电话 [PHONE_REDACTED]"],
+    ["+86 with fullwidth dashes", "+86－138－0013－8000", "[PHONE_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a dotted version number", "版本 1.138.0013.8000"],
+    ["a dotted number with more after it", "138.0013.8000.5"],
+    ["mixed separators", "电话 138-0013.8000"],
+    ["86 inside a longer number", "2861380013800"],
+    ["a row of numbers starting with 86", "1 86 150 2000 3000"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
