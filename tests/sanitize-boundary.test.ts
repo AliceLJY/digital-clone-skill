@@ -889,3 +889,27 @@ describe("round 2: performance on adversarial inputs", () => {
     expect(timed(text)).toBeLessThan(2_000);
   }, 60_000);
 });
+
+describe("before merge: common nouns ending in 路 are not roads", () => {
+  test.each([
+    ["思路", "这条思路3号方案更好"],
+    ["线路 after another word", "网络线路7号机柜断电"],
+    ["电路 after another word", "主电路5号端口短路"],
+    ["高速公路", "高速公路3号出口下"],
+    ["一带一路", "一带一路1号工程启动"],
+    ["之路", "丝绸之路1号文件"],
+    ["a bare 公路", "公路3号出口"],
+    ["a bare 铁路", "铁路12号道岔检修"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+
+  test.each([
+    ["a road named ...公路", "住在样例市沪太公路1888号", "住在[ADDRESS_REDACTED]"],
+    ["a numbered road ...一路", "示范市科技一路12号", "[ADDRESS_REDACTED]"],
+    ["an old road name ...马路", "样例市四马路5号", "[ADDRESS_REDACTED]"],
+    ["an ordinary road", "寄到示范市光明路23号", "寄到[ADDRESS_REDACTED]"],
+  ])("still redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+});

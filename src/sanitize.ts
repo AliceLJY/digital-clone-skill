@@ -417,6 +417,26 @@ const isCjk = (ch: string | undefined) => ch !== undefined && /[㐀-鿿]/.test(c
 // start any place name ("住在北京市..."); trimmed from the front of a match.
 const CN_LEADING_WORD = /^(?:地址|我家|我们|我|住在|住|位于|搬到|寄到|送到|发到|去了|来到|到了|在|到|去|是|为|了|的)/;
 
+/**
+ * Common nouns that end in 路 and are not roads. "这条思路3号方案",
+ * "网络线路7号机柜", "主电路5号端口", "高速公路3号出口" and "一带一路1号工程"
+ * are a noun plus a numbered thing, not an address.
+ *
+ * - CN_NOT_A_ROAD_ENDING: the name before the number ends with one of these,
+ *   whatever stands in front (网络线路, 主电路). No street is named this way.
+ * - CN_NOT_A_ROAD_WHOLE: only when it is the whole name. 公路, 铁路, 马路 and
+ *   一路 also end real road names (沪太公路, 四马路, 科技一路), so "某某公路12号"
+ *   is still an address and a bare "公路3号" is not.
+ */
+const CN_NOT_A_ROAD_ENDING = [
+  "思路", "线路", "綫路", "線路", "电路", "電路", "套路", "网路", "網路", "回路", "短路", "销路", "門路", "门路",
+  "出路", "退路", "后路", "後路", "活路", "生路", "末路", "歧路", "弯路", "彎路", "之路", "一带一路", "一帶一路", "高速公路", "高速路",
+];
+const CN_NOT_A_ROAD_WHOLE = ["公路", "铁路", "鐵路", "道路", "马路", "馬路", "水路", "陆路", "陸路", "一路", "半路", "沿路", "顺路", "順路", "同路", "来路", "去路", "归路", "歸路"];
+function cnIsCommonNoun(name: string): boolean {
+  return CN_NOT_A_ROAD_ENDING.some((noun) => name.endsWith(noun)) || CN_NOT_A_ROAD_WHOLE.includes(name);
+}
+
 /** Start of the road name ending right before `suffixAt`, or -1 if there is none. */
 function cnRoadNameStart(text: string, suffixAt: number): number {
   let i = suffixAt;
@@ -463,6 +483,7 @@ function redactChineseAddresses(text: string): SanitizationResult<string> {
     if (!house) continue;
     const roadStart = cnRoadNameStart(text, suffixAt);
     if (roadStart < copied || roadStart < 0) continue;
+    if (cnIsCommonNoun(text.slice(roadStart, suffixAt + m[0].length))) continue;
     let start = cnAdminStart(text, roadStart, copied);
     for (let lead = CN_LEADING_WORD.exec(text.slice(start, suffixAt)); lead; lead = CN_LEADING_WORD.exec(text.slice(start, suffixAt))) {
       if (suffixAt - (start + lead[0].length) < 2) break;
