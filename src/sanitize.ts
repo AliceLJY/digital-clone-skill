@@ -437,9 +437,11 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     regex: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}:\/\/[^/\s:@]{1,256}:[^@\s/]{1,256}@/gi,
     replacement: "[URL_CREDENTIALS_REDACTED]@",
   },
-  // HTTP Basic auth: keep the header name, hide the base64 credentials.
+  // HTTP Basic auth: keep the header name, hide the base64 credentials
+  // (standard or url-safe). Also the quoted argument form of a header setter:
+  // headers.set('Authorization', 'Basic VALUE').
   {
-    regex: /\b(Authorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi,
+    regex: /\b(Authorization(?:\s*[:=]\s*["']?|["']\s*,\s*["'])Basic\s+)[A-Za-z0-9+/_-]{8,}={0,2}/gi,
     replacement: "[TOKEN_REDACTED]",
     redact: (_match, groups) => `${groups[0]}[TOKEN_REDACTED]`,
   },

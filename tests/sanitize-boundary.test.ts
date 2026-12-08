@@ -570,6 +570,20 @@ describe("round 3: more Stripe-style key prefixes", () => {
   });
 });
 
+describe("round 3: more Basic auth forms", () => {
+  test.each([
+    ["a header setter with quoted arguments", `headers.set('Authorization', 'Basic ${BASIC}')`, "headers.set('Authorization', 'Basic [TOKEN_REDACTED]')"],
+    ["url-safe base64", `Authorization: Basic ${A("ZXhhbXBs", "ZTpleGFt_-MDAw")}`, "Authorization: Basic [TOKEN_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test("keeps prose with a comma after Authorization", () => {
+    const input = "Authorization, Basic authentication and tokens";
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],

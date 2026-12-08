@@ -40,8 +40,6 @@ const KNOWN_GAPS = new Set<string>([
   "password-k10", "password-k11",
   // 密钥：该打没打（2）
   "key-r15", "key-r16",
-  // Basic 头：该打没打（2）
-  "basic-r08", "basic-r09",
   // 密钥：不该打被打（2）
   "key-k04", "key-k05",
   // 英文地址：该打没打（12）
