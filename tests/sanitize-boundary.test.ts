@@ -913,3 +913,22 @@ describe("before merge: common nouns ending in 路 are not roads", () => {
     expect(redact(input)).toBe(output);
   });
 });
+
+describe("before merge: what follows 密码 after a space", () => {
+  test.each([
+    ["a hash name", "密码 SHA256 加密存库"],
+    ["a hash name with a cost", "密码 bcrypt12 轮哈希"],
+    ["a cipher name", "密码 AES256 加密传输"],
+    ["a value that has expired", "密码 error123 已过期"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+
+  test.each([
+    ["a value that was sent", "密码 fake97531 已发你", "[SECRET_REDACTED] 已发你"],
+    ["a value that was handed over", "密码 fake97531 被我发群里了", "[SECRET_REDACTED] 被我发群里了"],
+    ["an ordinary value", "密码 fake2468home 记一下", "[SECRET_REDACTED] 记一下"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+});

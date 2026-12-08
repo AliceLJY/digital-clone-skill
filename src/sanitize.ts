@@ -524,7 +524,12 @@ function redactPrivateKeys(text: string): SanitizationResult<string> {
 }
 
 /** After "密码 VALUE": a verb saying what happened, so VALUE is not the password. */
-const CN_PASSWORD_EVENT_AFTER = /^[ \t]*(?:报错|出错|错误|不对|改过|改了|过期|失效|无效|失败|输错|忘了|重置|变了|被|已)/;
+const CN_PASSWORD_EVENT_AFTER = /^[ \t]*(?:报错|出错|错误|不对|改过|改了|过期|失效|无效|失败|输错|忘了|重置|变了|被(?:改|重置|锁|盗)|已(?:过期|失效|重置|改|修改|更改|变|锁))/;
+/**
+ * After "密码 " a hash, cipher or encoding name says how the password is
+ * stored ("密码 SHA256 加密存库", "密码 bcrypt12 轮哈希"); it is not the password.
+ */
+const PASSWORD_ALGORITHM_NAME = /^(?:sha-?\d{1,3}|md[245]|bcrypt\d*|scrypt|argon2\w*|pbkdf2|aes-?\d*|rsa-?\d*|des|3des|sm[234]|hmac[-\w]*|crc32|base64|base32|rot13)$/i;
 
 const SENSITIVE_PATTERNS: SensitiveRule[] = [
   { apply: redactPrivateKeys },
@@ -641,6 +646,7 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
       if (/^\d+[-~～]\d+$/.test(value)) return null;
       if (/^[ \t]+$/.test(separator)) {
         if (value.length < 6 || !/\d/.test(value)) return null;
+        if (PASSWORD_ALGORITHM_NAME.test(value)) return null;
         // "密码 2024-12-08 改过": a date is not a password.
         if (/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(value)) return null;
         // "密码 error123 报错": a word followed by a verb tells what happened,

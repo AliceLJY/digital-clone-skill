@@ -43,8 +43,8 @@ const KNOWN_GAPS = new Set<string>([
   "en-addr-r14", "en-addr-r16", "en-addr-r17", "en-addr-r19", "en-addr-r20", "en-addr-r26",
   // 英文地址，门牌号前是介词等：该打没打（1）
   "en-addr-lead-r04",
-  // 密码只隔空格：该打没打（2）
-  "password-space-r01", "password-space-r02",
+  // 密码只隔空格：该打没打（1）
+  "password-space-r01",
   // 分组卡号两边都是四位数：该打没打（2）
   "card-between-r01", "card-between-r02",
   // 手机号其他写法：该打没打（3）
@@ -64,8 +64,8 @@ const KNOWN_GAPS = new Set<string>([
   "ten-digit-k10",
   // 数量词加 road / lane / street：不该打被打（2）
   "en-compound-k08", "en-compound-k09",
-  // 密码只隔空格：不该打被打（3）
-  "password-space-k01", "password-space-k02", "password-space-k03",
+  // 密码只隔空格：不该打被打（1）
+  "password-space-k01",
   // JSON 键：不该打被打（2）
   "json-key-k01", "json-key-k02",
   // 认证头字样的普通句子：不该打被打（2）
