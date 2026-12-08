@@ -2,7 +2,7 @@
  * Configuration management for Digital Clone
  */
 
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -126,7 +126,20 @@ export function sourcePathProblem(config: CloneConfig, source: string): string |
   if (src.path === "auto") {
     return resolveSourcePath(config, source) ? null : `${source}: "path" is "auto" but no default directory was found`;
   }
-  return resolveSourcePath(config, source) ? null : `${source}: directory not found: ${expandHome(src.path)}`;
+  if (resolveSourcePath(config, source)) return null;
+  const resolved = expandHome(src.path);
+  return existsSync(resolved)
+    ? `${source}: "path" is not a directory: ${resolved}`
+    : `${source}: directory not found: ${resolved}`;
+}
+
+/** True when `path` exists and is a directory (following symlinks). */
+export function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 export function resolveSourcePath(config: CloneConfig, source: string): string | null {
@@ -142,5 +155,6 @@ export function resolveSourcePath(config: CloneConfig, source: string): string |
   }
 
   const resolved = expandHome(src.path);
-  return existsSync(resolved) ? resolved : null;
+  // A file where a directory is expected has nothing to scan.
+  return isDirectory(resolved) ? resolved : null;
 }

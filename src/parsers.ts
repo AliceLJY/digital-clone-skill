@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { STALE_DIR } from "./stale.js";
 import { join, basename } from "node:path";
-import { expandHome } from "./config.js";
+import { expandHome, isDirectory } from "./config.js";
 
 export interface CorpusEntry {
   text: string;
@@ -111,6 +111,10 @@ export function parseCCDir(dirPath: string): ParseResult {
     result.errors.push(`Directory not found: ${dir}`);
     return result;
   }
+  if (!isDirectory(dir)) {
+    result.errors.push(`Not a directory: ${dir}`);
+    return result;
+  }
 
   const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort();
   for (const file of files) {
@@ -204,6 +208,10 @@ export function parseCodexDir(dirPath: string): ParseResult {
     result.errors.push(`Directory not found: ${dir}`);
     return result;
   }
+  if (!isDirectory(dir)) {
+    result.errors.push(`Not a directory: ${dir}`);
+    return result;
+  }
 
   const allFiles: string[] = [];
   function walk(d: string) {
@@ -282,6 +290,10 @@ export function parseGeminiDir(dirPath: string): ParseResult {
     result.errors.push(`Directory not found: ${dir}`);
     return result;
   }
+  if (!isDirectory(dir)) {
+    result.errors.push(`Not a directory: ${dir}`);
+    return result;
+  }
 
   const allFiles: string[] = [];
   function walk(d: string) {
@@ -328,6 +340,10 @@ export function parseMarkdownDir(dirPath: string, options: ParseOptions = {}): P
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
+    return result;
+  }
+  if (!isDirectory(dir)) {
+    result.errors.push(`Not a directory: ${dir}`);
     return result;
   }
 
@@ -390,6 +406,10 @@ export function parseArticlesDir(dirPath: string, options: ParseOptions = {}): P
   const dir = expandHome(dirPath);
   if (!existsSync(dir)) {
     result.errors.push(`Directory not found: ${dir}`);
+    return result;
+  }
+  if (!isDirectory(dir)) {
+    result.errors.push(`Not a directory: ${dir}`);
     return result;
   }
 

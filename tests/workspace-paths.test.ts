@@ -10,8 +10,21 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CloneConfig } from "../src/config.js";
+import { type CloneConfig, resolveSourcePath, sourcePathProblem } from "../src/config.js";
 import { ingest, sameDirectory } from "../src/ingest.js";
+import { parseArticlesDir, parseCCDir, parseCodexDir, parseGeminiDir, parseMarkdownDir } from "../src/parsers.js";
+
+const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+
+function cli(cwd: string, args: string[]) {
+  const result = Bun.spawnSync([process.execPath, CLI, ...args], {
+    cwd,
+    env: { PATH: process.env.PATH ?? "", HOME: cwd },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+}
 
 const tempDirs: string[] = [];
 function tempDir(): string {
@@ -110,5 +123,66 @@ describe("the tool's own reports are left out when the articles path reaches the
     const workspace = join(root, "Workspace");
     mkdirSync(workspace);
     expect(scannedFiles(workspace, join(root, "WORKSPACE"))).toEqual(["1"]);
+  });
+});
+
+describe("a source path that is a file, not a directory", () => {
+  function fileConfig(): { config: CloneConfig; file: string } {
+    const root = tempDir();
+    const file = join(root, "one-article.md");
+    writeFileSync(file, ARTICLE);
+    const config: CloneConfig = {
+      target: "Path Fixture",
+      mode: "self",
+      workspace: join(root, "ws"),
+      sources: {
+        cc: { path: "", enabled: false },
+        codex: { path: "", enabled: false },
+        gemini: { path: "", enabled: false },
+        memory: { path: "", enabled: false },
+        articles: { path: file, enabled: true },
+      },
+    };
+    return { config, file };
+  }
+
+  test("config names the source and says it is not a directory", () => {
+    const { config, file } = fileConfig();
+    expect(resolveSourcePath(config, "articles")).toBeNull();
+    expect(sourcePathProblem(config, "articles")).toBe(`articles: "path" is not a directory: ${file}`);
+  });
+
+  test("ingest reports it in one line instead of crashing", () => {
+    const { config, file } = fileConfig();
+    const cwd = tempDir();
+    writeFileSync(join(cwd, "config.json"), JSON.stringify(config));
+    const run = cli(cwd, ["ingest"]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain(`articles: "path" is not a directory: ${file}`);
+    expect(run.stderr).toBe("");
+  });
+
+  test.each([
+    ["cc", parseCCDir],
+    ["codex", parseCodexDir],
+    ["gemini", parseGeminiDir],
+    ["memory", parseMarkdownDir],
+    ["articles", parseArticlesDir],
+  ] as const)("the %s parser returns an error for a file", (_name, parse) => {
+    const { file } = fileConfig();
+    const result = parse(file);
+    expect(result.entries).toEqual([]);
+    expect(result.errors).toEqual([`Not a directory: ${file}`]);
+  });
+
+  test("import of a file exits non-zero with one line, no stack trace", () => {
+    const { config, file } = fileConfig();
+    const cwd = tempDir();
+    writeFileSync(join(cwd, "config.json"), JSON.stringify(config));
+    const run = cli(cwd, ["import", file]);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("is a file, not a directory");
+    expect(run.stderr).not.toContain("    at ");
+    expect(existsSync(join(config.workspace, "raw"))).toBe(false);
   });
 });

@@ -6,7 +6,7 @@
 import { Command } from "commander";
 import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, expandHome, type CloneConfig } from "./config.js";
+import { loadConfig, expandHome, isDirectory, type CloneConfig } from "./config.js";
 import { ingest, importDir } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, CORPUS_READINESS_REPORT } from "./readiness.js";
@@ -86,6 +86,14 @@ program
   .option("--no-raw", "Scan and redact in memory without writing raw corpus artifacts")
   .action((importPath, opts) => {
     const config = loadConfig();
+    const resolvedImport = expandHome(importPath);
+    if (!isDirectory(resolvedImport)) {
+      console.error(existsSync(resolvedImport)
+        ? `import: ${resolvedImport} is a file, not a directory. Put the file in a folder and import the folder.`
+        : `import: directory not found: ${resolvedImport}`);
+      process.exitCode = 1;
+      return;
+    }
     ensureWorkspace(config, { createRaw: opts.raw !== false });
 
     console.log(`Importing from ${importPath}...\n`);
