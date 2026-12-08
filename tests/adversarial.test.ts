@@ -64,8 +64,6 @@ const KNOWN_GAPS = new Set<string>([
   "ten-digit-k10",
   // 规则相互作用：不该打被打（2）
   "interplay-k07", "interplay-k08",
-  // 无电话词的空格手机号：该打没打（5）
-  "phone-spaced-r01", "phone-spaced-r02", "phone-spaced-r03", "phone-spaced-r04", "phone-spaced-r05",
   // JSON 值带反斜杠或另一种引号：该打没打（4）
   "json-escape-r01", "json-escape-r02", "json-escape-r03", "json-escape-r04",
   // 英文地址大小写混合：该打没打（2）

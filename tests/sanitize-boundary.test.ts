@@ -397,9 +397,6 @@ describe("round 2: mobile numbers without catching rows and columns of numbers",
     ["a row of numbers after a phone word", "电话费 150 2000 3000 4000"],
     ["a phone-shaped run after other numbers", "1000 2000 3000 138 0013 8000"],
     ["3-3-5 spacing", "电话 138 001 38000"],
-    // Trade-off: with no phone word or +86, a spaced 3-4-4 cannot be told
-    // apart from three numbers, so it is left alone.
-    ["spaced 3-4-4 with no phone word", "138 0013 8000"],
   ])("keeps %s", (_label, input) => {
     expect(redact(input)).toBe(input);
   });
@@ -418,6 +415,31 @@ describe("round 3: the column limit applies only to a number with a line break i
   test.each([
     ["a wrapped eleven digits with a number on the line before", "7\n13800\n138000"],
     ["a wrapped eleven digits with a number on the line after", "13800\n138000\n12"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
+describe("round 3: a spaced 3-4-4 mobile number with no phone word", () => {
+  // Round 2 left these alone; round 3 redacts them when the first group is a
+  // mobile prefix in use (MOBILE_PREFIXES in src/sanitize.ts).
+  test.each([
+    ["on its own", "138 0013 8000", "[PHONE_REDACTED]"],
+    ["after 我的是", "我的是 138 0013 8000", "我的是 [PHONE_REDACTED]"],
+    ["one group a whole ten, the other not", "139 2000 3001", "[PHONE_REDACTED]"],
+    ["a 19x prefix", "199 0013 8000", "[PHONE_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a first group that is no mobile prefix (154)", "154 0013 8000"],
+    ["a first group that is a satellite prefix (174)", "174 0013 8000"],
+    ["price tiers: both later groups whole hundreds", "139 2000 3000"],
+    ["both later groups whole tens", "139 2010 3020"],
+    ["a screen size after a valid prefix", "分辨率 192 1080 1920"],
+    ["two spaces between groups with no phone word", "138  0013  8000"],
+    ["another number right after", "138 0013 8000 5"],
   ])("keeps %s", (_label, input) => {
     expect(redact(input)).toBe(input);
   });

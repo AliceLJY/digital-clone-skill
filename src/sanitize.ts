@@ -190,6 +190,28 @@ const MOBILE_NOT_IN_COLUMN_AFTER = `(?!\\r?\\n[ \\t]{0,4}[0-9\\uFF10-\\uFF19])`;
 /** No other number may sit right before or after a spaced or dashed form. */
 const MOBILE_SPACED_BEFORE = `(?<![0-9\\uFF10-\\uFF19][ \\t.\\-\\uFF0D]{0,2})`;
 const MOBILE_SPACED_AFTER = `(?![ \\t\\-\\uFF0D]{0,2}[0-9\\uFF10-\\uFF19]|\\.[0-9\\uFF10-\\uFF19])`;
+/**
+ * Mainland mobile prefixes in use for 11-digit numbers, for the spaced 3-4-4
+ * rule that has no phone word to lean on. Compiled 2026-12-08 from the MIIT
+ * numbering plan as summarised in Wikipedia "Telephone numbers in China"
+ * (mobile section) and a Sina Finance article on first activation years
+ * (2026-08-04). Left out: 140/141/144 (13-digit IoT numbers), 154, 160/161,
+ * 163/164, 168/169, 174 (satellite), 179, 194, which carry no 11-digit
+ * mobile numbers.
+ */
+const MOBILE_PREFIXES = new Set([
+  "130", "131", "132", "133", "134", "135", "136", "137", "138", "139",
+  "145", "146", "147", "148", "149",
+  "150", "151", "152", "153", "155", "156", "157", "158", "159",
+  "162", "165", "166", "167",
+  "170", "171", "172", "173", "175", "176", "177", "178",
+  "180", "181", "182", "183", "184", "185", "186", "187", "188", "189",
+  "190", "191", "192", "193", "195", "196", "197", "198", "199",
+]);
+/** 3-4-4 split by single spaces, with no phone word: the three groups. */
+const MOBILE_SPACED_BARE = `(${MOBILE_FIRST}${MOBILE_SECOND}${D})[ \\t](${D}{4})[ \\t](${D}{4})`;
+/** A whole ten, like a price tier or a screen size: 2000, 3050, 1080. */
+const isRoundTen = (group: string) => toAsciiDigits(group).endsWith("0");
 /** A phone word up to 12 characters (no digits, no line break) before the number. */
 const MOBILE_CUE_BEFORE = `(?<=(?:电话|手机|号码|联系|微信|拨打|致电|打给|\\b(?:tel|phone|mobile|cell|call|contact|whatsapp)\\b)[^0-9\\uFF10-\\uFF19\\n]{0,12})`;
 
@@ -448,6 +470,23 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   { regex: new RegExp(`${MOBILE_NOT_IN_COLUMN_BEFORE}${MOBILE_PREFIX_OR_EDGE}${MOBILE_WRAPPED}${NOT_D_AFTER}${MOBILE_NOT_IN_COLUMN_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
   { regex: new RegExp(`(?:${MOBILE_PREFIX}|${NOT_D_BEFORE}${MOBILE_SPACED_BEFORE})${MOBILE_DASHED}${MOBILE_SPACED_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
   { regex: new RegExp(`(?:${MOBILE_PREFIX_EXPLICIT}|${MOBILE_CUE_BEFORE}${MOBILE_SPACED_BEFORE})${MOBILE_SPACED}${MOBILE_SPACED_AFTER}`, "gi"), replacement: "[PHONE_REDACTED]" },
+  // A spaced 3-4-4 with no phone word: the first group must be a mobile
+  // prefix in use, the groups split by single spaces, and no other number
+  // right before or after. When the last two groups are both whole tens
+  // ("150 2000 3000", "192 1080 1920") it reads as a row of amounts or sizes
+  // and is left alone; about one real number in a hundred ends both groups
+  // in 0 and is missed. Three numbers side by side that happen to fit are
+  // redacted.
+  {
+    regex: new RegExp(`${NOT_D_BEFORE}${MOBILE_SPACED_BEFORE}${MOBILE_SPACED_BARE}${MOBILE_SPACED_AFTER}`, "g"),
+    replacement: "[PHONE_REDACTED]",
+    redact: (_match, groups) => {
+      const [first, middle, last] = groups;
+      if (!MOBILE_PREFIXES.has(toAsciiDigits(first))) return null;
+      if (isRoundTen(middle) && isRoundTen(last)) return null;
+      return "[PHONE_REDACTED]";
+    },
+  },
   // Mainland landline with a dashed area code: 020-12345678, 0755-1234567.
   {
     regex: /(?<![\d-])0[1-9]\d{1,2}-\d{7,8}(?![\d-])/g,
