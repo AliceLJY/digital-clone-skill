@@ -306,6 +306,77 @@ describe("disabled and unread sources", () => {
     expect(existsSync(join(workspace, "raw", "cc.jsonl"))).toBe(true);
   });
 
+  describe("a source read only in part", () => {
+    function ccLine(sessionId: string, text: string): string {
+      return JSON.stringify({
+        type: "user",
+        sessionId,
+        timestamp: "2026-01-01T00:00:00Z",
+        message: { content: text },
+        note: "padding ".repeat(80),
+      });
+    }
+
+    /** Two transcripts ingested, then b.jsonl turned into something that cannot be read. */
+    function partlyUnreadable() {
+      const workspace = tempDir();
+      const cc = tempDir();
+      const config: CloneConfig = { target: "Cleanup Fixture", mode: "self", workspace, sources: { ...sources(), cc: { path: cc, enabled: true } } };
+      writeFileSync(join(cc, "a.jsonl"), ccLine("session-a", "A made-up message from transcript a for the cleanup tests.") + "\n");
+      writeFileSync(join(cc, "b.jsonl"), ccLine("session-b", "A made-up message from transcript b for the cleanup tests.") + "\n");
+      quietly(() => ingest(config));
+      const before = readFileSync(join(workspace, "raw", "cc.jsonl"), "utf-8");
+      rmSync(join(cc, "b.jsonl"));
+      mkdirSync(join(cc, "b.jsonl"));
+      return { workspace, cc, config, before };
+    }
+
+    test("the earlier raw file, with the entries of the unread file, is kept whole in .stale/ before raw is rewritten", () => {
+      const { workspace, config, before } = partlyUnreadable();
+      expect(before).toContain("transcript a");
+      expect(before).toContain("transcript b");
+
+      const summary = quietly(() => ingest(config));
+      const now = readFileSync(join(workspace, "raw", "cc.jsonl"), "utf-8");
+      expect(now).toContain("transcript a");
+      expect(now).not.toContain("transcript b");
+      expect(summary.staleRawMoved).toEqual(["cc.jsonl"]);
+      expect(readFileSync(join(summary.staleDir!, "raw", "cc.jsonl"), "utf-8")).toBe(before);
+      expect(summary.partialReads).toEqual([
+        { source: "cc", unreadFiles: 1, earlierRaw: join(summary.staleDir!, "raw", "cc.jsonl") },
+      ]);
+      expect(summary.carriedOver).toEqual([]);
+    });
+
+    test("while the file stays unreadable, later runs have nothing more to keep and move nothing", () => {
+      const { workspace, config } = partlyUnreadable();
+      quietly(() => ingest(config));
+      const again = quietly(() => ingest(config));
+      expect(again.staleRawMoved).toEqual([]);
+      expect(again.staleDir).toBeNull();
+      expect(again.partialReads).toEqual([{ source: "cc", unreadFiles: 1, earlierRaw: null }]);
+      expect(staleFiles(workspace)).toEqual(["raw/cc.jsonl"]);
+    });
+
+    test("a source read in full reports no partial read and moves nothing", () => {
+      const { workspace, articles, config } = setup();
+      quietly(() => ingest(config));
+      writeFileSync(join(articles, "b.md"), ARTICLE_TEXT + " A second one.");
+      const summary = quietly(() => ingest(config));
+      expect(summary.partialReads).toEqual([]);
+      expect(existsSync(join(workspace, STALE_DIR))).toBe(false);
+    });
+
+    test("the ingest command says how many files were not read and where the earlier records are", () => {
+      const { workspace, cc } = partlyUnreadable();
+      const cwd = tempDir();
+      writeFileSync(join(cwd, "config.json"), JSON.stringify({ workspace, sources: { ...sources(), cc: { path: cc, enabled: true } } }));
+      const run = cli(cwd, ["ingest"]);
+      expect(run.code).toBe(0);
+      expect(run.stdout).toMatch(/Partly read: cc \(1 file\(s\) could not be read\); the earlier raw\/cc\.jsonl is kept at .*\.stale.*raw\/cc\.jsonl/);
+    });
+  });
+
   test("a disabled source whose raw file the user wrote keeps it, and the refined output made from it, run after run", () => {
     const { workspace, config } = setup();
     mkdirSync(join(workspace, "raw"));

@@ -65,6 +65,13 @@ export interface IngestSummary {
    * ingest was kept, with how many entries it holds. Refine still uses them.
    */
   carriedOver: Array<{ source: string; entries: number; reason: string }>;
+  /**
+   * Sources that gave entries this run although some of their files could not
+   * be read. raw/ now holds only what was read. `earlierRaw` is where the
+   * raw file from before was kept when it still held entries of the unread
+   * files (a path under `.stale/`), otherwise null.
+   */
+  partialReads: Array<{ source: string; unreadFiles: number; earlierRaw: string | null }>;
 }
 
 /** Files the tool itself writes into the workspace; never read back as corpus. */
@@ -128,6 +135,7 @@ export function ingest(
     moveFailures: [],
     leftInPlace: [],
     carriedOver: [],
+    partialReads: [],
   };
 
   const runAt = new Date().toISOString();
@@ -175,6 +183,7 @@ export function ingest(
     console.log(`  ${source}: scanning ${path}...`);
     const result = parser(path, parseOptionsFor(path, config.workspace));
     const sanitized = sanitizeCorpusEntries(result.entries);
+    const unread = result.unreadFiles ?? [];
 
     // The serialized payload is constructed only from in-memory sanitized
     // entries. Plaintext source content is never staged and overwritten.
@@ -182,11 +191,21 @@ export function ingest(
       // A file ingest did not write is moved aside, never overwritten.
       if (existsSync(outPath) && !(outName in manifest.files) && !mover.move("raw", outName)) {
         console.log(`  ${source}: raw/${outName} is not listed in ${INGEST_MANIFEST} and could not be moved aside; not overwritten, this source was not written`);
+      } else if (unread.length > 0 && holdsEntriesFrom(outPath, unread) && !mover.move("raw", outName)) {
+        // Rewriting would drop what the earlier run read from the files that
+        // cannot be read now, and it could not be kept aside: leave it.
+        console.log(`  ${source}: ${unread.length} file(s) could not be read and raw/${outName} could not be moved aside; not overwritten, this source was not written`);
       } else {
+        // Moved aside just above when it held entries of a file not read now.
+        const earlierRaw = mover.dir && mover.moved.includes(`raw/${outName}`) ? join(mover.dir, "raw", outName) : null;
         const lines = sanitized.value.map((entry) => JSON.stringify(entry));
         writeFileSync(outPath, lines.join("\n") + "\n", "utf-8");
         manifest.files[outName] = { source, updatedAt: runAt, runId };
         summary.rawArtifactsWritten = true;
+        if (unread.length > 0) {
+          summary.partialReads.push({ source, unreadFiles: unread.length, earlierRaw });
+          console.log(`  ${source}: ${unread.length} file(s) could not be read; raw/${outName} holds only what was read${earlierRaw ? `, the earlier one is kept at ${earlierRaw}` : ""}`);
+        }
       }
     } else if (writeRaw && result.errors.length > 0) {
       // Nothing usable came out, but not cleanly: some files or lines could
@@ -246,6 +265,31 @@ function countLines(path: string): number {
     return readFileSync(path, "utf-8").split("\n").filter((line) => line.trim()).length;
   } catch {
     return 0;
+  }
+}
+
+/**
+ * Whether the raw file at `path` holds entries that came from any of the
+ * named source files. A line that cannot be parsed counts as a yes, so the
+ * file is kept aside rather than lost.
+ */
+function holdsEntriesFrom(path: string, files: string[]): boolean {
+  if (!existsSync(path)) return false;
+  const wanted = new Set(files);
+  try {
+    for (const line of readFileSync(path, "utf-8").split("\n")) {
+      if (!line.trim()) continue;
+      let row: any;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        return true;
+      }
+      if (row && typeof row.file === "string" && wanted.has(row.file)) return true;
+    }
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -356,5 +400,6 @@ export function importDir(
     moveFailures: [],
     leftInPlace: [],
     carriedOver: [],
+    partialReads: [],
   };
 }

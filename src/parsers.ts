@@ -23,6 +23,16 @@ export interface ParseResult {
   errors: string[];
   /** Lines (or whole JSON files) that could not be parsed and were skipped. */
   skippedLines: number;
+  /**
+   * Names of files that could not be read at all this run (as in the entries'
+   * `file` field). Only set when there are any; each also has a line in `errors`.
+   */
+  unreadFiles?: string[];
+}
+
+/** Record a file that gave nothing because it could not be read. */
+function noteUnread(result: ParseResult, file: string): void {
+  (result.unreadFiles ??= []).push(file);
 }
 
 export interface ParseOptions {
@@ -165,6 +175,7 @@ export function parseCCDir(dirPath: string): ParseResult {
       if (nonString > 0) result.errors.push(nonStringNote(file, nonString));
     } catch (err: any) {
       result.errors.push(`Error parsing ${file}: ${err.message}`);
+      noteUnread(result, file);
     }
   }
 
@@ -272,6 +283,7 @@ export function parseCodexDir(dirPath: string): ParseResult {
       }
     } catch (err: any) {
       result.errors.push(`Error parsing ${basename(filePath)}: ${err.message}`);
+      noteUnread(result, basename(filePath));
     }
   }
 
@@ -361,6 +373,7 @@ export function parseGeminiDir(dirPath: string): ParseResult {
         // The whole session file is one JSON document: count it as one skipped line.
         result.skippedLines++;
         result.errors.push(`${basename(filePath)}: skipped, not valid session JSON (${err.message})`);
+        noteUnread(result, basename(filePath));
         continue;
       }
       result.entries.push(...entries);
@@ -368,6 +381,7 @@ export function parseGeminiDir(dirPath: string): ParseResult {
       if (nonString > 0) result.errors.push(nonStringNote(basename(filePath), nonString));
     } catch (err: any) {
       result.errors.push(`Error parsing ${basename(filePath)}: ${err.message}`);
+      noteUnread(result, basename(filePath));
     }
   }
 
@@ -434,6 +448,7 @@ export function parseMarkdownDir(dirPath: string, options: ParseOptions = {}): P
       result.filesScanned++;
     } catch (err: any) {
       result.errors.push(`Error parsing ${file}: ${err.message}`);
+      noteUnread(result, file);
     }
   }
 
@@ -483,6 +498,7 @@ export function parseArticlesDir(dirPath: string, options: ParseOptions = {}): P
       result.filesScanned++;
     } catch (err: any) {
       result.errors.push(`Error parsing ${file}: ${err.message}`);
+      noteUnread(result, file);
     }
   }
 

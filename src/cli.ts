@@ -71,6 +71,11 @@ program
     for (const kept of summary.carriedOver) {
       console.log(`Not read this run: ${kept.source} (${kept.reason}); kept the ${kept.entries} entries from an earlier ingest`);
     }
+    for (const part of summary.partialReads) {
+      console.log(part.earlierRaw
+        ? `Partly read: ${part.source} (${part.unreadFiles} file(s) could not be read); the earlier raw/${part.source}.jsonl is kept at ${part.earlierRaw}`
+        : `Partly read: ${part.source} (${part.unreadFiles} file(s) could not be read); raw/${part.source}.jsonl holds only what was read`);
+    }
     reportMoves(
       summary.staleDir,
       summary.staleRawMoved.length + summary.staleRefinedMoved.length,
