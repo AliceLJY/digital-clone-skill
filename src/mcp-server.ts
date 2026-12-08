@@ -23,6 +23,7 @@ import { assessCorpusReadiness, type CorpusReadinessReport } from "./readiness.j
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { readIngestManifest } from "./manifests.js";
 import type { MoveFailure } from "./stale.js";
 
 /** What every tool handler returns. */
@@ -162,6 +163,13 @@ export function refineTool(config: CloneConfig, args: { skip_sanitize: boolean }
     `PII redacted: ${result.piiRedacted}`,
   ];
   // Same wording as refine prints on the command line.
+  if (result.notUpdatedRaw.length > 0) {
+    // The time of the last ingest is in its manifest, which refine has just read too.
+    const lastRun = readIngestManifest(ws)?.lastRun ?? "";
+    for (const raw of result.notUpdatedRaw) {
+      lines.push(`Note: raw/${raw.file} was not updated by the last ingest (${lastRun}); it is from ${raw.updatedAt}.`);
+    }
+  }
   if (result.skippedEntries > 0) {
     lines.push(`Skipped ${result.skippedEntries} raw line(s) that were not JSON or had no text`);
   }

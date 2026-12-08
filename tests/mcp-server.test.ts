@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type CloneConfig } from "../src/config.js";
@@ -514,6 +514,32 @@ describe("mcp-server: ingest and refine notes carried into the tool result", () 
     expect(message).toContain("Could not move 2 file(s); they are still in place:\n  refined/articles-user.md: ");
     expect(message).toContain("\n  refined/articles.jsonl: ");
     expect(existsSync(join(config.workspace, "refined", "articles.jsonl"))).toBe(true);
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("refine: a raw file the last ingest did not update is pointed out, in the CLI's words", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    // A later ingest of another source only: raw/articles.jsonl is now from the run before.
+    const sessions = join(root, "codex");
+    mkdirSync(sessions);
+    writeFileSync(join(sessions, "rollout.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { id: "fixture-session" } }),
+      JSON.stringify({ type: "event_msg", timestamp: "2026-01-01T00:00:00Z", payload: { type: "user_message", message: "A synthetic message long enough to keep in the corpus." } }),
+    ].join("\n") + "\n", "utf-8");
+    config.sources.codex = { path: sessions, enabled: true };
+    ingestTool(config, { source: "codex", no_raw: false });
+
+    const manifest = JSON.parse(readFileSync(join(config.workspace, ".ingest-manifest.json"), "utf-8"));
+    const result = refineTool(config, { skip_sanitize: false });
+    const message = textOf(result);
+    expect(result.isError).toBeUndefined();
+    expect(message.split("\n")).toContain(
+      `Note: raw/articles.jsonl was not updated by the last ingest (${manifest.lastRun}); it is from ${manifest.files["articles.jsonl"].updatedAt}.`,
+    );
+    expect(manifest.lastRun).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // The file the last ingest did write is not mentioned.
+    expect(message).not.toContain("raw/codex.jsonl");
     expectNoAbsolutePaths(message, root);
   });
 
