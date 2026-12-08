@@ -428,6 +428,10 @@ describe("round 3: a spaced 3-4-4 mobile number with no phone word", () => {
     ["after 我的是", "我的是 138 0013 8000", "我的是 [PHONE_REDACTED]"],
     ["one group a whole ten, the other not", "139 2000 3001", "[PHONE_REDACTED]"],
     ["a 19x prefix", "199 0013 8000", "[PHONE_REDACTED]"],
+    // Two groups that merely end in 0 are a phone number: only multiples of 50
+    // and common pixel sizes read as amounts or sizes.
+    ["both later groups whole tens but not multiples of 50", "139 2010 3020", "[PHONE_REDACTED]"],
+    ["a multiple of 50 written with a leading zero", "138 0050 8000", "[PHONE_REDACTED]"],
   ])("redacts %s", (_label, input, output) => {
     expect(redact(input)).toBe(output);
   });
@@ -436,7 +440,9 @@ describe("round 3: a spaced 3-4-4 mobile number with no phone word", () => {
     ["a first group that is no mobile prefix (154)", "154 0013 8000"],
     ["a first group that is a satellite prefix (174)", "174 0013 8000"],
     ["price tiers: both later groups whole hundreds", "139 2000 3000"],
-    ["both later groups whole tens", "139 2010 3020"],
+    ["both later groups multiples of 50", "139 2050 3150"],
+    ["pixel sizes that are not round", "配置 185 2048 4096"],
+    ["a canvas size after a valid prefix", "画布 138 1024 2048"],
     ["a screen size after a valid prefix", "分辨率 192 1080 1920"],
     ["two spaces between groups with no phone word", "138  0013  8000"],
     ["another number right after", "138 0013 8000 5"],

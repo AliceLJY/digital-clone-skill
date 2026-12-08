@@ -74,8 +74,6 @@ const KNOWN_GAPS = new Set<string>([
   "password-space-k01", "password-space-k02", "password-space-k03",
   // 「路」结尾的普通名词加 N 号：不该打被打（5）
   "cn-noun-road-k01", "cn-noun-road-k02", "cn-noun-road-k03", "cn-noun-road-k04", "cn-noun-road-k05",
-  // 三数并列（分辨率数值）：不该打被打（2）
-  "phone-triple-k01", "phone-triple-k02",
   // JSON 键：不该打被打（2）
   "json-key-k01", "json-key-k02",
   // 认证头字样的普通句子：不该打被打（2）

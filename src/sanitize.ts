@@ -241,8 +241,39 @@ const MOBILE_PREFIXES = new Set([
 ]);
 /** 3-4-4 split by single spaces, with no phone word: the three groups. */
 const MOBILE_SPACED_BARE = `(${MOBILE_FIRST}${MOBILE_SECOND}${D})[ \\t](${D}{4})[ \\t](${D}{4})`;
-/** A whole ten, like a price tier or a screen size: 2000, 3050, 1080. */
-const isRoundTen = (group: string) => toAsciiDigits(group).endsWith("0");
+/**
+ * Four-digit widths and heights of common screens, images and video frames
+ * (1024x768, 1280x720, 1366x768, 1920x1080, 2560x1440, 3840x2160, phone and
+ * tablet panels, power-of-two texture sizes). Compiled 2026-12-08 from the
+ * display resolutions listed in Wikipedia "Display resolution standards" and
+ * "List of common display resolutions", plus the panel sizes of current
+ * phones and tablets. Used only to tell "192 1080 1920" (sizes) from a spaced
+ * mobile number: both later groups must be on this list.
+ */
+const COMMON_PIXEL_SIZES = new Set([
+  1024, 1050, 1080, 1125, 1136, 1152, 1170, 1179, 1200, 1206, 1242, 1260, 1280, 1284, 1290, 1320, 1334,
+  1344, 1366, 1400, 1440, 1536, 1600, 1620, 1640, 1668, 1680, 1728, 1792, 1800, 1864, 1920, 2000, 2048,
+  2160, 2208, 2224, 2256, 2266, 2304, 2340, 2360, 2388, 2400, 2412, 2436, 2532, 2556, 2560, 2622, 2688,
+  2732, 2736, 2778, 2796, 2868, 2880, 3000, 3024, 3072, 3200, 3440, 3456, 3840, 4096, 4320, 4480, 5120,
+  6016, 7680, 8192,
+]);
+/**
+ * The last two groups of a spaced 3-4-4 read as amounts or sizes, not as
+ * a phone number: both are multiples of 50 written without a leading zero
+ * ("150 2000 3000", "139 1500 2050"), or both are common pixel sizes
+ * ("192 1080 1920", "138 1024 2048"). An earlier version skipped any two
+ * groups ending in 0, which let about 1 real number in 100 through and still
+ * redacted sizes such as 1024 and 2048; this one misses about 4 real numbers
+ * in 10,000 (measured on 100,000 random numbers with a prefix in use).
+ */
+function looksLikeAmountsOrSizes(middle: string, last: string): boolean {
+  const m = toAsciiDigits(middle);
+  const l = toAsciiDigits(last);
+  if (m[0] === "0" || l[0] === "0") return false;
+  const a = Number(m);
+  const b = Number(l);
+  return (a % 50 === 0 && b % 50 === 0) || (COMMON_PIXEL_SIZES.has(a) && COMMON_PIXEL_SIZES.has(b));
+}
 /** A phone word up to 12 characters (no digits, no line break) before the number. */
 const MOBILE_CUE_BEFORE = `(?<=(?:电话|手机|号码|联系|微信|拨打|致电|打给|\\b(?:tel|phone|mobile|cell|call|contact|whatsapp)\\b)[^0-9\\uFF10-\\uFF19\\n]{0,12})`;
 
@@ -617,18 +648,18 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   { regex: new RegExp(`(?:${MOBILE_PREFIX_EXPLICIT}|${MOBILE_CUE_BEFORE}${MOBILE_SPACED_BEFORE})${MOBILE_SPACED}${MOBILE_SPACED_AFTER}`, "gi"), replacement: "[PHONE_REDACTED]" },
   // A spaced 3-4-4 with no phone word: the first group must be a mobile
   // prefix in use, the groups split by single spaces, and no other number
-  // right before or after. When the last two groups are both whole tens
-  // ("150 2000 3000", "192 1080 1920") it reads as a row of amounts or sizes
-  // and is left alone; about one real number in a hundred ends both groups
-  // in 0 and is missed. Three numbers side by side that happen to fit are
-  // redacted.
+  // right before or after. When the last two groups are both multiples of
+  // 50 ("150 2000 3000") or both common pixel sizes ("192 1080 1920") it
+  // reads as a row of amounts or sizes and is left alone (see
+  // looksLikeAmountsOrSizes). Three other numbers side by side that happen
+  // to fit are redacted.
   {
     regex: new RegExp(`${NOT_D_BEFORE}${MOBILE_SPACED_BEFORE}${MOBILE_SPACED_BARE}${MOBILE_SPACED_AFTER}`, "g"),
     replacement: "[PHONE_REDACTED]",
     redact: (_match, groups) => {
       const [first, middle, last] = groups;
       if (!MOBILE_PREFIXES.has(toAsciiDigits(first))) return null;
-      if (isRoundTen(middle) && isRoundTen(last)) return null;
+      if (looksLikeAmountsOrSizes(middle, last)) return null;
       return "[PHONE_REDACTED]";
     },
   },
