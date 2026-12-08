@@ -3,16 +3,27 @@
  * sufficient for personality extraction. It does not measure clone quality.
  */
 
-import { readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readdirSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CorpusEntry } from "./parsers.js";
+import { readTextFile, type CorpusEntry } from "./parsers.js";
+import { deduplicateEntries } from "./refine.js";
 
 export const CORPUS_READINESS_REPORT = "corpus-readiness-report.md";
 
 export type CorpusReadinessLevel = "high" | "ready" | "developing" | "insufficient";
 
 export interface CorpusReadinessReport {
-  volume: { totalEntries: number; totalTokensEstimate: number; userEntries: number; assistantEntries: number; sufficient: boolean };
+  volume: {
+    totalEntries: number;
+    totalTokensEstimate: number;
+    userEntries: number;
+    assistantEntries: number;
+    sufficient: boolean;
+    /** Entries left out because the same text was already counted. */
+    duplicatesIgnored: number;
+    /** Lines left out because they were not JSON or had no text. */
+    skippedEntries: number;
+  };
   purity: { firstHand: number; secondHand: number; ratio: number };
   coverage: { topics: Record<string, number>; topicCount: number; blindSpots: string[] };
   recency: { earliest: string; latest: string; dateRange: string };
@@ -27,6 +38,12 @@ function estimateTokens(text: string): number {
 /**
  * Simple keyword-based topic detection.
  * This is a corpus-coverage signal, not an evaluation of the resulting clone.
+ *
+ * English keywords match whole words only (case-insensitive), so "said" does
+ * not count as AI and "digital" does not count as git. A plural ending (-s,
+ * -es) or trailing digits still count: "agents", "APIs", "GPT4". Chinese keywords match
+ * as substrings; single characters that sit inside common words are avoided
+ * (家 alone would hit 大家, so Personal lists 家人/家庭/... instead).
  */
 const TOPIC_KEYWORDS: Record<string, string[]> = {
   "AI/ML": ["AI", "模型", "GPT", "Claude", "LLM", "machine learning", "embedding", "prompt", "agent"],
@@ -34,17 +51,32 @@ const TOPIC_KEYWORDS: Record<string, string[]> = {
   "Writing": ["写作", "文章", "公众号", "标题", "风格", "文案", "排版"],
   "Philosophy": ["思考", "价值", "信念", "原则", "意义", "哲学"],
   "Business": ["产品", "用户", "增长", "商业", "创业", "市场"],
-  "Personal": ["生活", "感受", "经历", "记忆", "朋友", "家"],
+  "Personal": ["生活", "感受", "经历", "记忆", "朋友", "家人", "家庭", "回家", "老家", "在家", "家里"],
   "Tools": ["工具", "配置", "设置", "安装", "部署", "脚本"],
 };
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function keywordMatcher(keyword: string): (text: string) => boolean {
+  if (/^[\x20-\x7e]+$/.test(keyword)) {
+    // A plural ("agents", "APIs") or a version number ("GPT4") is still the word.
+    const pattern = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(keyword)}(?:s|es)?[0-9]*(?![A-Za-z0-9])`, "i");
+    return (text) => pattern.test(text);
+  }
+  return (text) => text.includes(keyword);
+}
+
+const TOPIC_MATCHERS: Array<[string, Array<(text: string) => boolean>]> = Object.entries(TOPIC_KEYWORDS)
+  .map(([topic, keywords]) => [topic, keywords.map(keywordMatcher)]);
+
 function detectTopics(entries: CorpusEntry[]): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const [topic, keywords] of Object.entries(TOPIC_KEYWORDS)) {
+  for (const [topic, matchers] of TOPIC_MATCHERS) {
     let count = 0;
     for (const entry of entries) {
-      const lower = entry.text.toLowerCase();
-      if (keywords.some((kw) => lower.includes(kw.toLowerCase()))) count++;
+      if (matchers.some((matches) => matches(entry.text))) count++;
     }
     if (count > 0) counts[topic] = count;
   }
@@ -55,16 +87,32 @@ export function assessCorpusReadiness(workspaceDir: string): CorpusReadinessRepo
   mkdirSync(workspaceDir, { recursive: true });
   const refinedDir = join(workspaceDir, "refined");
 
-  const allEntries: CorpusEntry[] = [];
+  const readEntries: CorpusEntry[] = [];
+  let skippedEntries = 0;
   if (existsSync(refinedDir)) {
-    const files = readdirSync(refinedDir).filter((f) => f.endsWith(".jsonl"));
+    const files = readdirSync(refinedDir).filter((f) => f.endsWith(".jsonl")).sort();
     for (const file of files) {
-      const lines = readFileSync(join(refinedDir, file), "utf-8").split("\n").filter((line) => line.trim());
+      const lines = readTextFile(join(refinedDir, file)).split("\n").filter((line) => line.trim());
       for (const line of lines) {
-        try { allEntries.push(JSON.parse(line)); } catch { /* skip malformed entries */ }
+        let row: any;
+        try {
+          row = JSON.parse(line);
+        } catch {
+          skippedEntries++;
+          continue;
+        }
+        // An entry without a string text has nothing to count.
+        if (!row || typeof row !== "object" || typeof row.text !== "string" || !row.text.trim()) {
+          skippedEntries++;
+          continue;
+        }
+        readEntries.push(row as CorpusEntry);
       }
     }
   }
+
+  // Count each distinct text once: copies of one entry are not more corpus.
+  const { kept: allEntries, removed: duplicatesIgnored } = deduplicateEntries(readEntries);
 
   const userEntries = allEntries.filter((entry) => entry.role === "user");
   const assistantEntries = allEntries.filter((entry) => entry.role === "assistant");
@@ -88,7 +136,9 @@ export function assessCorpusReadiness(workspaceDir: string): CorpusReadinessRepo
 
   const purityRatio = firstHand / Math.max(1, firstHand + secondHand);
   let readiness: CorpusReadinessLevel = "insufficient";
-  if (totalTokens >= 200000 && purityRatio > 0.4 && coveredTopics.length >= 4) {
+  if (allEntries.length === 0) {
+    readiness = "insufficient";
+  } else if (totalTokens >= 200000 && purityRatio > 0.4 && coveredTopics.length >= 4) {
     readiness = "high";
   } else if (totalTokens >= 50000 && purityRatio > 0.4 && coveredTopics.length >= 3) {
     readiness = "ready";
@@ -103,6 +153,8 @@ export function assessCorpusReadiness(workspaceDir: string): CorpusReadinessRepo
       userEntries: userEntries.length,
       assistantEntries: assistantEntries.length,
       sufficient: totalTokens >= 50000,
+      duplicatesIgnored,
+      skippedEntries,
     },
     purity: {
       firstHand,
@@ -147,7 +199,7 @@ This report measures corpus sufficiency for personality extraction. It does not 
 | User entries | ${report.volume.userEntries} |
 | Assistant entries | ${report.volume.assistantEntries} |
 | Sufficient (>50K tokens) | ${report.volume.sufficient ? "Yes" : "No"} |
-
+${report.volume.duplicatesIgnored > 0 ? `| Duplicates ignored | ${report.volume.duplicatesIgnored} |\n` : ""}${report.volume.skippedEntries > 0 ? `| Skipped (malformed or no text) | ${report.volume.skippedEntries} |\n` : ""}
 ## First-hand Share
 
 | Metric | Value |

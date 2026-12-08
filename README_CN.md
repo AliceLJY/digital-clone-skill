@@ -121,6 +121,22 @@ Kimi、Antigravity、ChatGPT 等工具没有内置解析器。把这些对话导
 
 设置 `CLONE_WORKSPACE` 环境变量可以把 workspace 固定到一个路径，让 CLI 和 Skill 会话共享。
 
+**重复运行时：**
+- 不删任何文件。`ingest` 和 `refine` 各自记一份「自己写过哪些文件」的清单（workspace 根目录下的 `.ingest-manifest.json` 和 `.refine-manifest.json`，不会被上传）。清单里的文件不再反映来源时，会被挪到 workspace 里的 `.stale/<时间>/raw/` 或 `.stale/<时间>/refined/`，输出里写明挪到了哪里，挪回去就能撤销。不在清单里的文件一律不挪，哪怕它叫 `cc.jsonl`、`codex-user.md` 这种内置名字；工具要写同名文件时，会先把你的文件挪进 `.stale/`，不覆盖。`.stale/` 不会被当成语料读，也不在要上传的范围里，用不上了可以自己删掉。某个文件挪不动时，会点名、原地留着，整条命令以非零状态退出。
+- 清单里的文件是工具自己的产物，每次运行都会重新生成。你手工改过其中某个文件（比如 `refined/cc-user.md`）的话，下次 `refine` 或 `ingest` 只要还产出它，就会用新内容替换，手改的部分不会保留。想留住手改的内容，请先把文件改名或移出 `raw/`、`refined/`。
+- 有清单之前的旧 workspace 还没有 `.refine-manifest.json`：第一次 `refine` 什么都不挪，只把 `refined/` 里叫内置名字、可能已过期的文件列出来提示。
+- `ingest` 顺利读完某个来源、这次一条都没有时，把上次写的 `raw/<来源>.jsonl` 挪进 `.stale/`。来源设成 `"enabled": false` 时，它的 `raw/` 文件和由它生成的 `refined/` 文件一起挪进 `.stale/`，关掉一个来源就不会再把它的旧语料带进上传范围。
+- 某来源这次没读到（没写 `path`、目录不存在、不是目录，或者有读不了的文件或行、一条也没读出来）时，保留上次的 `raw/` 文件，并在输出里写明「本次没读到，沿用上次的 N 条」（英文输出为 not read this run … keeping the N entries）。之后 `refine` 会点名所有上一次 `ingest` 没更新的 `raw/` 文件。启用了却没写 `path` 的来源会在输出里点名，不再让整次运行报错退出。解析不了的行会跳过并计数。
+- 某来源只读出一部分文件时，`raw/<来源>.jsonl` 会按读到的部分重写。如果旧文件里还有那些没读到的文件的记录，会先把旧文件整份挪进 `.stale/<时间>/raw/`，结尾汇总里写明去向（英文输出为 Partly read: … the earlier raw/<source>.jsonl is kept at …），挪回去就能恢复那些记录。
+- `refine` 把上次自己写过、这次不再重写的文件挪进 `.stale/`；`refined/` 里不在它清单上的文件原样保留并点名。
+- 没有 `raw/` 时 `refine` 以非零状态退出，不动 `refined/`，并提示 `refined/` 里是上一次 refine 的旧内容。
+- `refine` 用每条 raw 的 `source` 拼输出文件名，所以这里只接受字母、数字、`-` 和 `_`，其余的跳过并计数。raw 行缺 `file` 字段时补成 `<来源>:<行号>`。消息正文不是字符串（对象、数字）时跳过并计数，不会写出 `[object Object]`。
+- `readiness` 对相同正文只算一次，同一条的多份拷贝不算更多语料。英文主题关键词按整词匹配，复数（`agents`、`APIs`）和带版本号（`GPT4`）也算。
+- workspace 同时就是 `articles` 目录时（不管两个路径怎么写：软链接、带 `..`、在不区分大小写的磁盘上大小写不同），`ingest` 不会把工具自己生成的 `corpus-readiness-report.md`、`test-cases.md`、`deploy-guide.md` 当语料读进去。
+- `verify-template` 不会覆盖已有的 `test-cases.md`（里面可能有你填的分数），要覆盖加 `--force`。
+- `init` 不带 `--target` / `--mode` 时沿用 `config.json` 里已有的值。
+- `config.json` 存在却用不了（不是合法 JSON、顶层不是对象）时，每条命令都会报出文件路径和原因并停下，不再悄悄回落到默认来源；`init` 也不会覆盖它。带 BOM 保存的文件照常读取。
+
 `bun run src/cli.ts quality` 作为 `readiness` 的兼容别名继续可用；输出和报告统一使用“语料就绪度”，因为这些指标衡量的是语料是否充分，不是分身质量。
 
 > `refresh` 可以顺带从 [RecallNest](https://github.com/AliceLJY/recallnest) 导出近期记忆（作者自己的记忆系统；设 `RECALLNEST_CLI` 或安装在 `~/recallnest/lm`）。导出内容会先从 stdout 捕获到内存并完成脱敏，再首次写入 `refreshed/`。没装的话用 `--skip-recallnest`。

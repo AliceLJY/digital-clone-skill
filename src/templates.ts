@@ -2,10 +2,29 @@
  * Templates — generate verification test cases and deployment guides.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function generateTestCases(workspaceDir: string, targetName: string): string {
+export const TEST_CASES_FILE = "test-cases.md";
+export const DEPLOY_GUIDE_FILE = "deploy-guide.md";
+
+/** Thrown when test-cases.md already exists and overwriting was not asked for. */
+export class TestCasesExistError extends Error {
+  constructor(readonly path: string) {
+    super(`${path} already exists; pass --force to overwrite it`);
+    this.name = "TestCasesExistError";
+  }
+}
+
+export function generateTestCases(
+  workspaceDir: string,
+  targetName: string,
+  options: { force?: boolean } = {},
+): string {
+  const outPath = join(workspaceDir, TEST_CASES_FILE);
+  // The user fills in scores by hand, so an existing file is kept unless asked.
+  if (!options.force && existsSync(outPath)) throw new TestCasesExistError(outPath);
+
   const content = `# Verification Test Cases: ${targetName}
 
 ## Instructions
@@ -47,7 +66,6 @@ Pass rate: ___ / 7
 > Target: ≥80% (6/7) before deployment.
 `;
 
-  const outPath = join(workspaceDir, "test-cases.md");
   mkdirSync(workspaceDir, { recursive: true });
   writeFileSync(outPath, content, "utf-8");
   return outPath;
@@ -117,7 +135,7 @@ Paste \`system-prompt.md\` as the system instruction or first message.
   };
 
   const content = guides[platform] || guides.generic;
-  const outPath = join(workspaceDir, "deploy-guide.md");
+  const outPath = join(workspaceDir, DEPLOY_GUIDE_FILE);
   mkdirSync(workspaceDir, { recursive: true });
   writeFileSync(outPath, content, "utf-8");
   return outPath;

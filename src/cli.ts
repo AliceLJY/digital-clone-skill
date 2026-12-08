@@ -6,12 +6,13 @@
 import { Command } from "commander";
 import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, expandHome, type CloneConfig } from "./config.js";
+import { ConfigError, loadConfig, expandHome, isDirectory, type CloneConfig } from "./config.js";
 import { ingest, importDir } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, CORPUS_READINESS_REPORT } from "./readiness.js";
 import { sanitizeSensitiveText } from "./sanitize.js";
-import { generateTestCases, generateDeployGuide } from "./templates.js";
+import type { MoveFailure } from "./stale.js";
+import { generateTestCases, generateDeployGuide, TestCasesExistError } from "./templates.js";
 
 const program = new Command();
 
@@ -25,11 +26,12 @@ program
   .command("init")
   .description("Initialize a clone workspace")
   .option("--target <name>", "Clone target name")
-  .option("--mode <mode>", "self or mentor", "self")
+  .option("--mode <mode>", "self or mentor (default: the saved mode, or self)")
   .action((opts) => {
     const config = loadConfig();
-    config.target = opts.target || "";
-    config.mode = opts.mode;
+    // Running init again without flags keeps what config.json already says.
+    config.target = opts.target ?? config.target ?? "";
+    config.mode = opts.mode ?? config.mode ?? "self";
 
     mkdirSync(config.workspace, { recursive: true });
     mkdirSync(join(config.workspace, "raw"), { recursive: true });
@@ -66,6 +68,20 @@ program
       : opts.raw === false
         ? "Raw artifacts: not written (--no-raw)"
         : "Raw artifacts: not written (no entries)");
+    for (const kept of summary.carriedOver) {
+      console.log(`Not read this run: ${kept.source} (${kept.reason}); kept the ${kept.entries} entries from an earlier ingest`);
+    }
+    for (const part of summary.partialReads) {
+      console.log(part.earlierRaw
+        ? `Partly read: ${part.source} (${part.unreadFiles} file(s) could not be read); the earlier raw/${part.source}.jsonl is kept at ${part.earlierRaw}`
+        : `Partly read: ${part.source} (${part.unreadFiles} file(s) could not be read); raw/${part.source}.jsonl holds only what was read`);
+    }
+    reportMoves(
+      summary.staleDir,
+      summary.staleRawMoved.length + summary.staleRefinedMoved.length,
+      summary.moveFailures,
+      summary.leftInPlace,
+    );
   });
 
 // --- import ---
@@ -75,6 +91,14 @@ program
   .option("--no-raw", "Scan and redact in memory without writing raw corpus artifacts")
   .action((importPath, opts) => {
     const config = loadConfig();
+    const resolvedImport = expandHome(importPath);
+    if (!isDirectory(resolvedImport)) {
+      console.error(existsSync(resolvedImport)
+        ? `import: ${resolvedImport} is a file, not a directory. Put the file in a folder and import the folder.`
+        : `import: directory not found: ${resolvedImport}`);
+      process.exitCode = 1;
+      return;
+    }
     ensureWorkspace(config, { createRaw: opts.raw !== false });
 
     console.log(`Importing from ${importPath}...\n`);
@@ -101,6 +125,7 @@ program
     if (opts.readinessOnly || opts.qualityOnly) {
       console.log("Assessing corpus readiness...\n");
       const report = assessCorpusReadiness(config.workspace);
+      printReadinessCounts(report);
       console.log(`\nCorpus readiness: ${report.readiness.toUpperCase()}`);
       console.log(`Report: ${config.workspace}/${CORPUS_READINESS_REPORT}`);
       return;
@@ -108,10 +133,19 @@ program
 
     console.log("Refining corpus...\n");
     const result = refine(config.workspace, { skipSanitize: opts.skipSanitize });
+    if (result.rawMissing) {
+      console.error(`\nNothing refined: no raw/ in ${config.workspace}. Run ingest first.`);
+      if (existsSync(result.outputDir)) {
+        console.error(`refined/ was not updated; it still holds the output of an earlier refine.`);
+      }
+      process.exitCode = 1;
+      return;
+    }
     console.log(`\nDone: ${result.totalInput} → ${result.totalOutput} entries`);
     console.log(`Duplicates removed: ${result.duplicatesRemoved}`);
     console.log(`PII redacted: ${result.piiRedacted}`);
     console.log(`Output: ${result.outputDir}`);
+    reportMoves(result.staleDir, result.staleMoved.length, result.moveFailures, result.leftInPlace);
   });
 
 // --- corpus readiness (quality remains a CLI alias for compatibility) ---
@@ -124,6 +158,7 @@ program
     console.log("Assessing corpus readiness...\n");
     const report = assessCorpusReadiness(config.workspace);
     console.log(`Volume: ${report.volume.totalEntries} entries, ~${report.volume.totalTokensEstimate.toLocaleString()} tokens`);
+    printReadinessCounts(report);
     console.log(`First-hand share: ${(report.purity.ratio * 100).toFixed(1)}%`);
     console.log(`Coverage: ${report.coverage.topicCount} topics`);
     console.log(`Date range: ${report.recency.dateRange}`);
@@ -175,11 +210,19 @@ program
   .command("verify-template")
   .description("Generate verification test case template")
   .option("--target <name>", "Clone target name")
+  .option("--force", "Overwrite an existing test-cases.md")
   .action((opts) => {
     const config = loadConfig();
     const target = opts.target || config.target || "Unknown Target";
-    const path = generateTestCases(config.workspace, target);
-    console.log(`Test cases template: ${path}`);
+    try {
+      const path = generateTestCases(config.workspace, target, { force: opts.force === true });
+      console.log(`Test cases template: ${path}`);
+    } catch (err) {
+      if (!(err instanceof TestCasesExistError)) throw err;
+      console.error(`Not overwritten: ${err.path} already exists (it may hold your scores).`);
+      console.error(`Run verify-template --force to replace it with a blank template.`);
+      process.exitCode = 1;
+    }
   });
 
 // --- deploy-guide ---
@@ -300,9 +343,38 @@ program
     console.log(`\n📤 下一步: 将 refined/ 文件（排除 *-assistant.md）上传到分身语料库`);
   });
 
+/** What readiness left out of the count, so the totals can be checked. */
+function printReadinessCounts(report: ReturnType<typeof assessCorpusReadiness>) {
+  console.log(`Duplicates ignored: ${report.volume.duplicatesIgnored}`);
+  console.log(`Skipped lines (not JSON or no text): ${report.volume.skippedEntries}`);
+}
+
+/**
+ * Say where moved-away files went and which could not be moved. Any file that
+ * could not be moved makes the command exit non-zero.
+ */
+function reportMoves(staleDir: string | null, moved: number, failed: MoveFailure[], left: MoveFailure[]) {
+  if (staleDir) console.log(`Moved ${moved} old file(s) to ${staleDir} (move them back to undo)`);
+  if (left.length > 0) {
+    console.log(`Left in place (not regular files): ${left.map((p) => p.file).join(", ")}`);
+  }
+  if (failed.length > 0) {
+    console.error(`Could not move ${failed.length} file(s); they are still in place:`);
+    for (const p of failed) console.error(`  ${p.file}: ${p.reason}`);
+    process.exitCode = 1;
+  }
+}
+
 function ensureWorkspace(config: CloneConfig, options: { createRaw?: boolean } = {}) {
   mkdirSync(config.workspace, { recursive: true });
   if (options.createRaw !== false) mkdirSync(join(config.workspace, "raw"), { recursive: true });
 }
 
-program.parse();
+try {
+  program.parse();
+} catch (err) {
+  // A config file that exists but cannot be used: say which and why, change nothing.
+  if (!(err instanceof ConfigError)) throw err;
+  console.error(err.message);
+  process.exitCode = 1;
+}
