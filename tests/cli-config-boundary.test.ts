@@ -15,7 +15,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resolveSourcePath, sourcePathProblem } from "../src/config.js";
+import { ConfigError, loadConfig, resolveSourcePath, sourcePathProblem } from "../src/config.js";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
@@ -113,15 +113,58 @@ describe("config", () => {
     expect(sourcePathProblem(config, "codex")).toBe('codex: enabled in config but has no "path"');
   });
 
-  // Documented, not pinned: the source says skipping a malformed config is
-  // intentional. Worth knowing: nothing is printed, and the default sources
-  // (all enabled) are used instead of the ones the user wrote.
-  test("a malformed config.json is ignored silently and defaults are used", () => {
+  // Before: a malformed config.json was skipped silently, so ingest used the
+  // default sources and init overwrote the file with defaults.
+  test.each([
+    ["not JSON", "{ not json", "not valid JSON"],
+    ["an array", "[1, 2]", "the top level must be a JSON object"],
+    ["sources not an object", JSON.stringify({ sources: "cc" }), '"sources" must be an object'],
+  ])("a config.json that is %s stops every command with its path and reason", (_label, content, reason) => {
     const box = sandbox();
-    writeConfig(box, "{ not json");
+    writeConfig(box, content);
+    for (const args of [["readiness"], ["ingest"], ["refine"], ["stats"]]) {
+      const run = clone(box, args);
+      expect(run.code).toBe(1);
+      // The absolute path (macOS may spell the temp dir via /private).
+      expect(run.stderr).toMatch(/^Config file \/\S*\/cwd\/config\.json could not be used: /);
+      expect(run.stderr).toContain(reason);
+      expect(run.stderr).not.toContain("    at ");
+    }
+    expect(existsSync(join(box.cwd, "clone-workspace"))).toBe(false);
+  });
+
+  test("init does not overwrite a malformed config.json", () => {
+    const box = sandbox();
+    const path = writeConfig(box, "{ not json");
+    const run = clone(box, ["init", "--target", "Fixture"]);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toMatch(/cwd\/config\.json could not be used: not valid JSON/);
+    expect(readFileSync(path, "utf-8")).toBe("{ not json");
+  });
+
+  test("loadConfig throws a ConfigError naming the file", () => {
+    const box = sandbox();
+    const path = writeConfig(box, "{ not json");
+    expect(() => loadConfig(path)).toThrow(ConfigError);
+    expect(() => loadConfig(path)).toThrow(path);
+  });
+
+  test("a config.json saved with a byte order mark is read normally", () => {
+    const box = sandbox();
+    const workspace = join(box.root, "bom-ws");
+    const path = writeConfig(box, "\uFEFF" + JSON.stringify({ target: "BOM Fixture", workspace, sources: disabledSources() }));
+    const config = loadConfig(path);
+    expect(config.target).toBe("BOM Fixture");
+    expect(config.workspace).toBe(workspace);
+    const run = clone(box, ["init"]);
+    expect(run.code).toBe(0);
+    expect(JSON.parse(readFileSync(path, "utf-8")).target).toBe("BOM Fixture");
+  });
+
+  test("with no config file at all, the defaults are still used", () => {
+    const box = sandbox();
     const run = clone(box, ["readiness"]);
     expect(run.code).toBe(0);
-    expect(run.stdout + run.stderr).not.toMatch(/config/i);
     expect(existsSync(join(box.cwd, "clone-workspace", "corpus-readiness-report.md"))).toBe(true);
   });
 

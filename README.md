@@ -123,6 +123,7 @@ Set `CLONE_WORKSPACE` to pin the workspace to a fixed path shared between CLI an
 - When the workspace is also the `articles` folder (however the two paths are written: a symlink, `..`, or different letter case on a case-insensitive disk), `ingest` leaves out the tool's own `corpus-readiness-report.md`, `test-cases.md` and `deploy-guide.md`.
 - `verify-template` will not replace an existing `test-cases.md` (it may hold your scores); add `--force` to replace it.
 - `init` without `--target` or `--mode` keeps what `config.json` already says.
+- A `config.json` that exists but cannot be used (not valid JSON, not an object) stops every command with its path and the reason, instead of silently falling back to the default sources; `init` does not overwrite it. A file saved with a byte order mark (BOM) is read normally.
 
 `bun run src/cli.ts quality` remains a compatibility alias for `readiness`; output and report naming use corpus readiness because these signals measure corpus sufficiency, not clone quality.
 

@@ -6,7 +6,7 @@
 import { Command } from "commander";
 import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, expandHome, isDirectory, type CloneConfig } from "./config.js";
+import { ConfigError, loadConfig, expandHome, isDirectory, type CloneConfig } from "./config.js";
 import { ingest, importDir } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, CORPUS_READINESS_REPORT } from "./readiness.js";
@@ -357,4 +357,11 @@ function ensureWorkspace(config: CloneConfig, options: { createRaw?: boolean } =
   if (options.createRaw !== false) mkdirSync(join(config.workspace, "raw"), { recursive: true });
 }
 
-program.parse();
+try {
+  program.parse();
+} catch (err) {
+  // A config file that exists but cannot be used: say which and why, change nothing.
+  if (!(err instanceof ConfigError)) throw err;
+  console.error(err.message);
+  process.exitCode = 1;
+}

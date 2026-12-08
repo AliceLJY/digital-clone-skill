@@ -123,6 +123,7 @@ Kimi、Antigravity、ChatGPT 等工具没有内置解析器。把这些对话导
 - workspace 同时就是 `articles` 目录时（不管两个路径怎么写：软链接、带 `..`、在不区分大小写的磁盘上大小写不同），`ingest` 不会把工具自己生成的 `corpus-readiness-report.md`、`test-cases.md`、`deploy-guide.md` 当语料读进去。
 - `verify-template` 不会覆盖已有的 `test-cases.md`（里面可能有你填的分数），要覆盖加 `--force`。
 - `init` 不带 `--target` / `--mode` 时沿用 `config.json` 里已有的值。
+- `config.json` 存在却用不了（不是合法 JSON、顶层不是对象）时，每条命令都会报出文件路径和原因并停下，不再悄悄回落到默认来源；`init` 也不会覆盖它。带 BOM 保存的文件照常读取。
 
 `bun run src/cli.ts quality` 作为 `readiness` 的兼容别名继续可用；输出和报告统一使用“语料就绪度”，因为这些指标衡量的是语料是否充分，不是分身质量。
 
