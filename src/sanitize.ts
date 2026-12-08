@@ -172,9 +172,24 @@ const STREET_SUFFIXES = [
   "Street", "St", "Avenue", "Ave", "Road", "Rd", "Boulevard", "Blvd", "Drive", "Dr",
   "Lane", "Ln", "Court", "Ct", "Way", "Place", "Pl", "Terrace", "Highway", "Hwy",
 ];
-const STREET_SUFFIX_ALT = STREET_SUFFIXES.flatMap((s) => [s, s.toLowerCase(), s.toUpperCase()])
+const STREET_SUFFIX_CAPITALISED = STREET_SUFFIXES.flatMap((s) => [s, s.toUpperCase()])
   .filter((s, i, all) => all.indexOf(s) === i)
   .join("|");
+/** A Chinese name word in an English address: 2+ characters, no measure word first. */
+const EN_ADDRESS_CJK_NAME = `(?![个种只条张本次位件台部块些])${CJK}{2,}`;
+const EN_LOWER_STRONG_SUFFIX = "street|st|avenue|ave|boulevard|blvd|road|rd|lane|ln";
+/** Words that never name a street in an all-lowercase address. */
+const EN_LOWER_STOPWORDS = [
+  "a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "down", "up", "over",
+  "into", "onto", "and", "or", "but", "my", "your", "his", "her", "our", "their", "its", "this",
+  "that", "these", "those", "is", "was", "are", "were", "be", "been", "has", "have", "had", "per",
+  "blocks", "block", "miles", "mile", "km", "minutes", "mins", "hours", "times", "more", "less",
+  "new", "old", "big", "small", "long", "short", "good", "bad", "few", "many", "other", "same",
+  "last", "next", "first", "extra", "spare", "two", "three", "four", "five",
+  "street", "st", "avenue", "ave", "boulevard", "blvd", "road", "rd", "lane", "ln", "way", "drive",
+  "dr", "court", "ct", "place", "pl", "terrace", "highway", "hwy", "lanes", "roads", "streets",
+];
+const EN_LOWER_NAME_WORD = `(?:\\d{1,3}(?:st|nd|rd|th)|(?!(?:${EN_LOWER_STOPWORDS.join("|")})\\b)[a-z]{2,20})`;
 
 // Chinese address, found from the road outwards so it never swallows the
 // sentence in front of it:
@@ -404,12 +419,25 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   },
   // Chinese street address down to the house number.
   { apply: redactChineseAddresses },
-  // English street address: house number, one to four capitalised (or CJK,
-  // or ordinal like 5th) name words on the same line, and a whole-word street
-  // suffix. "Read 3 books last week" no longer matches.
+  // English street address: house number, one to four capitalised (or
+  // Chinese, or ordinal like 5th) name words on the same line, and a
+  // capitalised whole-word street suffix. A Chinese name word must have 2+
+  // characters and not start with a measure word, so "有 2 种 way" and
+  // "挂载了 2 个 Drive 盘" are left alone.
   {
     regex: new RegExp(
-      `\\b\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${CJK}+)[ \\t]+){1,4}(?:${STREET_SUFFIX_ALT})\\b\\.?`,
+      `\\b\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_CAPITALISED})\\b\\.?`,
+      "g",
+    ),
+    replacement: "[ADDRESS_REDACTED]",
+  },
+  // All-lowercase English address: house number, one or two name words that
+  // are not function words, and a strong suffix (street, st, avenue, ave,
+  // boulevard, blvd, road, rd, lane, ln). "123 main street" is redacted;
+  // "the 2 lane road was closed" and "walked 3 blocks down the road" are not.
+  {
+    regex: new RegExp(
+      `\\b\\d{1,5}[a-z]?[ \\t]+${EN_LOWER_NAME_WORD}(?:[ \\t]+${EN_LOWER_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",

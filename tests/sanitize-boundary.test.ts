@@ -181,7 +181,6 @@ const KEPT = [
   "朝阳区建国路",
   "广州市区走了10号线",
   // English: lowercase street names are not recognised (see README).
-  "123 main street",
   "PO Box 12",
   "幸福小区5栋302",
 ];
@@ -493,6 +492,29 @@ describe("round 2: password forms", () => {
     ["忘记密码", "忘记密码了"],
     ["space form with no digit", "密码 abcdefg 不对"],
     ["space form with a short number", "密码 2024 年改过"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
+describe("round 2: English addresses", () => {
+  test.each([
+    ["all lowercase", "123 main street", "[ADDRESS_REDACTED]"],
+    ["lowercase abbreviation with a dot", "lives at 42 oak ln.", "lives at [ADDRESS_REDACTED]"],
+    ["lowercase ordinal", "350 5th ave", "[ADDRESS_REDACTED]"],
+    ["capitalised, unchanged", "lives at 123 Main Street", "lives at [ADDRESS_REDACTED]"],
+    ["Chinese name word, unchanged", "lives at 88 中山 Road", "lives at [ADDRESS_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["the 2 lane road", "the 2 lane road was closed"],
+    ["blocks down the road", "I walked 3 blocks down the road"],
+    ["Chinese measure word and lowercase 'way'", "有 2 种 way 可以做"],
+    ["Chinese measure word and 'Drive'", "挂载了 2 个 Drive 盘"],
+    ["adjective before 'road'", "bought 2 new road bikes"],
+    ["distance before a street", "we drove 5 miles down main street"],
   ])("keeps %s", (_label, input) => {
     expect(redact(input)).toBe(input);
   });
