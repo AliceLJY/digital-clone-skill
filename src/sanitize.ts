@@ -3,6 +3,15 @@
  *
  * Ingest must call this module before serializing corpus entries so plaintext
  * secrets are never staged in clone-workspace/raw/ and overwritten later.
+ *
+ * This is a best-effort, rule-based redactor. It recognises the formats listed
+ * in README.md ("Privacy boundary") and nothing else; text must still be
+ * checked by a person before it is shared or uploaded.
+ *
+ * Every rule is written so that one scan over the input does a bounded amount
+ * of work per character (no nested open-ended quantifiers, and runs that can
+ * be long are anchored at the start of the run with a lookbehind), so time
+ * grows linearly with input size.
  */
 
 import type { CorpusEntry } from "./parsers.js";
@@ -12,7 +21,78 @@ export interface SanitizationResult<T> {
   count: number;
 }
 
-const SENSITIVE_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
+interface SensitiveRule {
+  regex: RegExp;
+  replacement: string;
+  /**
+   * Optional check on a match. Return the text to put in place of the match,
+   * or null to leave the match unchanged (and not count it).
+   */
+  redact?: (match: string, groups: string[]) => string | null;
+}
+
+// ASCII and fullwidth digits.
+const D = "[0-9\\uFF10-\\uFF19]";
+const NOT_D_BEFORE = "(?<![0-9\\uFF10-\\uFF19])";
+const NOT_D_AFTER = "(?![0-9\\uFF10-\\uFF19])";
+// CJK unified ideographs (basic block and extension A).
+const CJK = "[\\u3400-\\u9fff]";
+
+function toAsciiDigits(text: string): string {
+  return text.replace(/[０-９Ｘｘ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+}
+
+/** GB 11643-1999 check digit for an 18-character mainland ID number. */
+function isValidMainlandId(raw: string): boolean {
+  const id = toAsciiDigits(raw).replace(/[\s-]/g, "").toUpperCase();
+  if (!/^[1-9]\d{16}[\dX]$/.test(id)) return false;
+  const year = Number(id.slice(6, 10));
+  const month = Number(id.slice(10, 12));
+  const day = Number(id.slice(12, 14));
+  if (year < 1900 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+  let sum = 0;
+  for (let i = 0; i < 17; i++) sum += Number(id[i]) * weights[i];
+  return "10X98765432"[sum % 11] === id[17];
+}
+
+/** 16-19 digits that pass the Luhn check (and are not one repeated digit). */
+function isLuhnCardNumber(raw: string): boolean {
+  const digits = toAsciiDigits(raw).replace(/[\s-]/g, "");
+  if (!/^\d{16,19}$/.test(digits) || /^(\d)\1+$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let digit = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
+}
+
+const STREET_SUFFIXES = [
+  "Street", "St", "Avenue", "Ave", "Road", "Rd", "Boulevard", "Blvd", "Drive", "Dr",
+  "Lane", "Ln", "Court", "Ct", "Way", "Place", "Pl", "Terrace", "Highway", "Hwy",
+];
+const STREET_SUFFIX_ALT = STREET_SUFFIXES.flatMap((s) => [s, s.toLowerCase(), s.toUpperCase()])
+  .filter((s, i, all) => all.indexOf(s) === i)
+  .join("|");
+
+// Chinese address: one to three administrative units (省/市/区/县 ...), an
+// optional neighbourhood, a road (路/街/巷/弄 ...), a house number ending in 号,
+// and optional building/unit/room parts.
+const CN_ADMIN = `${CJK}{1,4}?(?:特别行政区|自治区|自治州|省|市|地区|盟|区|县|旗)`;
+const CN_ROAD = `${CJK}{1,10}?(?:大街|大道|胡同|路|街|巷|弄)`;
+const CN_ADDRESS = `(?=[\\u3400-\\u9fffA-Za-z0-9]{2,45}?(?:大街|大道|胡同|路|街|巷|弄)${D})(?:${CN_ADMIN}){1,3}[\\u3400-\\u9fffA-Za-z0-9]{0,8}?${CN_ROAD}${D}{1,5}(?:[-之]${D}{1,5})?号` +
+  `(?:大院|院)?(?:${D}{1,5}(?:号楼|号院|栋|幢|座|单元|室|层|楼|号|户)){0,6}`;
+const CN_ADDRESS_ANCHORED = new RegExp(`^${CN_ADDRESS}`);
+// Words that often stand right before an address in a sentence but do not
+// start any place name ("住在北京市..."); trimmed from the front of a match.
+const CN_LEADING_WORD = /^(?:我家|我们|我|住在|住|位于|搬到|寄到|送到|发到|去了|来到|到了|在|到|去|是|为|了|的)/;
+
+const SENSITIVE_PATTERNS: SensitiveRule[] = [
   {
     regex: /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?-----END(?: [A-Z0-9]+)* PRIVATE KEY-----/g,
     replacement: "[PRIVATE_KEY_REDACTED]",
@@ -20,6 +100,12 @@ const SENSITIVE_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
   {
     regex: /\b(?:[a-z][a-z0-9+.-]*:\/\/)(?:[^/\s:@]+):(?:[^@\s/]+)@/gi,
     replacement: "[URL_CREDENTIALS_REDACTED]@",
+  },
+  // HTTP Basic auth: keep the header name, hide the base64 credentials.
+  {
+    regex: /\b(Authorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi,
+    replacement: "[TOKEN_REDACTED]",
+    redact: (_match, groups) => `${groups[0]}[TOKEN_REDACTED]`,
   },
   { regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, replacement: "[JWT_REDACTED]" },
   { regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, replacement: "[AWS_ACCESS_KEY_REDACTED]" },
@@ -30,19 +116,108 @@ const SENSITIVE_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
   { regex: /\b(?:xai-|jina_|npm_|hf_|glpat-)[A-Za-z0-9_-]{16,}\b/g, replacement: "[PROVIDER_TOKEN_REDACTED]" },
   { regex: /\b\d{8,12}:[A-Za-z0-9_-]{30,}\b/g, replacement: "[BOT_TOKEN_REDACTED]" },
   { regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, replacement: "Bearer [TOKEN_REDACTED]" },
-  { regex: /\b(?:sk|pk)-(?:proj-)?[A-Za-z0-9_-]{16,}\b/gi, replacement: "[API_KEY_REDACTED]" },
+  // sk-/pk- keys. A key wrapped onto the next line keeps going when that line
+  // starts with a run of 8+ key characters that contains a digit.
   {
-    regex: /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b(?:\s*[_=:：]\s*|\s+is\s+)["']?[^\s"'`,;\[\]]{8,}["']?/gi,
+    regex: /\b(?:sk|pk)-(?:proj-)?[A-Za-z0-9_-]+(?:\r?\n(?=[A-Za-z0-9_-]{8})(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+)*/gi,
+    replacement: "[API_KEY_REDACTED]",
+    redact: (match) => (match.replace(/^(?:sk|pk)-(?:proj-)?/i, "").replace(/\r?\n/g, "").length >= 16
+      ? "[API_KEY_REDACTED]"
+      : null),
+  },
+  // Stripe-style secret keys.
+  { regex: /\bsk_(?:live|test)_[A-Za-z0-9]{8,}\b/g, replacement: "[API_KEY_REDACTED]" },
+  // keyword = value / keyword: value / keyword is value. A quoted value may
+  // contain spaces.
+  {
+    regex: /\b(?:api[ _-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b(?:\s*[_=:：]\s*|\s+is\s+)(?:"[^"\n]{8,200}"|'[^'\n]{8,200}'|["']?[^\s"'`,;[\]]{8,}["']?)/gi,
     replacement: "[SECRET_REDACTED]",
   },
-  { regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, replacement: "[EMAIL_REDACTED]" },
-  { regex: /(?<!\d)1[3-9]\d{9}(?!\d)/g, replacement: "[PHONE_REDACTED]" },
+  // "apikey VALUE" / "api key VALUE" with only a space in between: the value
+  // must contain a digit so "api key settings" is left alone.
   {
-    regex: /(?<!\d)(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)/g,
+    regex: /\bapi[ _-]?key\b[ \t]+(?=[^\s"'`,;[\]]*\d)[^\s"'`,;[\]]{8,}/gi,
+    replacement: "[SECRET_REDACTED]",
+  },
+  // 密码：VALUE / 密码是 VALUE / 口令为 VALUE. The value is a run of 4+
+  // non-CJK characters, so "密码是不是太简单" is left alone.
+  {
+    regex: /(?:密码|口令)\s*(?:[:：=]|是|为)\s*["'“]?[^\s\u3400-\u9fff"'“”，。、；;,[\]]{4,}["'”]?/g,
+    replacement: "[SECRET_REDACTED]",
+  },
+  // Email, including a fullwidth ＠, %40 in a URL and "[at]" / "(at)".
+  {
+    regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|＠|%40|[ \t]*[[(（][ \t]*at[ \t]*[\])）][ \t]*)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gi,
+    replacement: "[EMAIL_REDACTED]",
+  },
+  // Mainland ID number: 18 characters (6-8-4 groups may be split by one space
+  // or dash), valid birth date and valid check digit. 15-digit IDs are not
+  // handled.
+  {
+    regex: new RegExp(`${NOT_D_BEFORE}[1-9\\uFF11-\\uFF19]${D}{5}[ -]?${D}{8}[ -]?${D}{3}[0-9\\uFF10-\\uFF19XxＸｘ]${NOT_D_AFTER}(?![A-Za-z])`, "g"),
+    replacement: "[ID_REDACTED]",
+    redact: (match) => (isValidMainlandId(match) ? "[ID_REDACTED]" : null),
+  },
+  // Bank card: 16-19 digits, written together or in groups of four, that
+  // pass the Luhn check.
+  {
+    regex: new RegExp(`${NOT_D_BEFORE}(?:${D}{16,19}|${D}{4}(?:[ -]${D}{4}){3}(?:[ -]?${D}{1,3})?)${NOT_D_AFTER}`, "g"),
+    replacement: "[CARD_REDACTED]",
+    redact: (match) => (isLuhnCardNumber(match) ? "[CARD_REDACTED]" : null),
+  },
+  // Mainland mobile: optional +86 / 0086 prefix, 11 digits written together,
+  // as 3-4-4 split by spaces or dashes, or broken by line breaks.
+  {
+    regex: new RegExp(
+      `${NOT_D_BEFORE}(?:(?:[+＋]|00|００)(?:86|８６)[ \\t-]?)?[1１]` +
+        `(?:[3-9\\uFF13-\\uFF19]${D}[ \\t-]?${D}{4}[ \\t-]?${D}{4}|(?:\\r?\\n)?[3-9\\uFF13-\\uFF19](?:(?:\\r?\\n)?${D}){9})` +
+        NOT_D_AFTER,
+      "g",
+    ),
     replacement: "[PHONE_REDACTED]",
   },
+  // Mainland landline with a dashed area code: 020-12345678, 0755-1234567.
   {
-    regex: /\b\d{1,5}\s+[\w\s]+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct)\b/gi,
+    regex: /(?<![\d-])0[1-9]\d{1,2}-\d{7,8}(?![\d-])/g,
+    replacement: "[PHONE_REDACTED]",
+  },
+  // North American number written with separators: 415-555-2671,
+  // (415) 555-2671, +1 415.555.2671. Bare 10-digit runs are left alone.
+  {
+    regex: /(?<![\d+])(?:\+?1[-. \t]?)?(?:\(\d{3}\)[ \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}(?!\d)/g,
+    replacement: "[PHONE_REDACTED]",
+  },
+  // A bare 10-digit number right after a phone word (tel, phone, call,
+  // 电话, 手机 ...). The word stays; only the number is hidden.
+  {
+    regex: /(\b(?:tel|phone|mobile|cell|call|fax)\b|电话|手机|座机|联系方式)([^\d\n]{0,12}?)(?:\+?1[-. ]?)?\d{10}(?!\d)/gi,
+    replacement: "[PHONE_REDACTED]",
+    redact: (_match, groups) => `${groups[0]}${groups[1]}[PHONE_REDACTED]`,
+  },
+  // Chinese street address down to the house number.
+  {
+    regex: new RegExp(CN_ADDRESS, "g"),
+    replacement: "[ADDRESS_REDACTED]",
+    redact: (match) => {
+      let prefix = "";
+      let rest = match;
+      for (let lead = CN_LEADING_WORD.exec(rest); lead; lead = CN_LEADING_WORD.exec(rest)) {
+        const next = rest.slice(lead[0].length);
+        if (!CN_ADDRESS_ANCHORED.test(next)) break;
+        prefix += lead[0];
+        rest = next;
+      }
+      return `${prefix}[ADDRESS_REDACTED]`;
+    },
+  },
+  // English street address: house number, one to four capitalised (or CJK,
+  // or ordinal like 5th) name words on the same line, and a whole-word street
+  // suffix. "Read 3 books last week" no longer matches.
+  {
+    regex: new RegExp(
+      `\\b\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${CJK}+)[ \\t]+){1,4}(?:${STREET_SUFFIX_ALT})\\b\\.?`,
+      "g",
+    ),
     replacement: "[ADDRESS_REDACTED]",
   },
 ];
@@ -51,14 +226,24 @@ export function sanitizeSensitiveText(text: string): SanitizationResult<string> 
   let count = 0;
   let value = text;
 
-  for (const { regex, replacement } of SENSITIVE_PATTERNS) {
-    value = value.replace(regex, () => {
+  for (const { regex, replacement, redact } of SENSITIVE_PATTERNS) {
+    value = value.replace(regex, (match: string, ...rest: unknown[]) => {
+      // rest = [...groups, offset, input(, namedGroups)]
+      const groups = rest.slice(0, rest.findIndex((item) => typeof item === "number")) as string[];
+      const out = redact ? redact(match, groups) : replacement;
+      if (out === null) return match;
       count++;
-      return replacement;
+      return out;
     });
   }
 
   return { value, count };
+}
+
+function asText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  return String(value);
 }
 
 export function sanitizeCorpusEntry(entry: CorpusEntry): SanitizationResult<CorpusEntry> {
@@ -70,7 +255,8 @@ export function sanitizeCorpusEntry(entry: CorpusEntry): SanitizationResult<Corp
   const file = sanitizeSensitiveText(entry.file);
   count += file.count;
 
-  const sessionId = sanitizeSensitiveText(entry.sessionId);
+  // A session id can arrive as a number from the source file; treat it as text.
+  const sessionId = sanitizeSensitiveText(asText(entry.sessionId as unknown));
   count += sessionId.count;
 
   return {

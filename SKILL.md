@@ -233,9 +233,10 @@ Stage 1 agents already completed the main research. Stage 2 focuses on **convert
   - Normalize encoding (UTF-8)
   - Preserve original structure (headings, lists, quotes)
 - **Run a second PII/sensitive-data pass** before proceeding (this catches legacy or manually supplied files):
-  - Scan for and redact: email addresses, phone numbers, physical addresses, API keys/tokens, passwords
-  - Replace with placeholders (e.g., `[EMAIL_REDACTED]`, `[TOKEN_REDACTED]`)
-  - Flag any borderline cases for user review
+  - Scan for and redact the formats `src/sanitize.ts` recognises (full list in README → "Privacy boundary"): email addresses (also `＠`, `%40`, `[at]`), mainland mobile numbers (3-4-4, `+86`/`0086`, fullwidth, split by a line break) and dashed landlines, North American numbers with separators or after a phone word, 18-character mainland ID numbers with a valid check digit, 16–19 digit card numbers that pass Luhn, Chinese addresses down to the house number, English street addresses with a capitalised name and street suffix, API keys/tokens, and passwords after `password`/`密码`/`口令`-style keywords
+  - It does **not** recognise: 15-digit legacy IDs, IDs or card numbers whose checksum fails, Chinese addresses with no administrative area or no house number, lowercase English addresses, bare 10-digit numbers with no phone word, names, birthdays, or secrets with no keyword — read the corpus yourself for these
+  - Replace with placeholders (e.g., `[EMAIL_REDACTED]`, `[ID_REDACTED]`, `[CARD_REDACTED]`, `[TOKEN_REDACTED]`)
+  - Flag any borderline cases for user review; the user must still inspect the files by hand before sharing or uploading them
 - Output cleaned files to `refined/`
 
 **Step 3.2: Corpus-Readiness Assessment**

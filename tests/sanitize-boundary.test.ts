@@ -2,14 +2,13 @@
  * Boundary tests for src/sanitize.ts: what the redactor catches, what slips
  * through (misses) and what it wrongly removes (false positives).
  *
- * Every privacy sample is synthetic: phone numbers use the 1380013xxxx range,
- * ID numbers have a wrong check digit, card numbers fail the Luhn check, and
- * key-shaped strings carry EXAMPLE and are assembled from pieces so no
- * complete credential-looking literal sits in the source.
- *
- * Suspected bugs are pinned with test.failing (the correct expectation, which
- * fails today) next to a plain test that asserts the exact current output, so
- * the pin cannot pass for an unrelated reason.
+ * Every privacy sample is synthetic: phone numbers use the 1380013xxxx range;
+ * ID numbers that must be redacted use region code 99 (no such province) and
+ * a 1990-01-01 birth date, and the ones that must be kept have a wrong check
+ * digit; card numbers that must be redacted are all zeros apart from the BIN
+ * and the Luhn digit (or a public test number), and the ones that must be kept
+ * fail the Luhn check; key-shaped strings carry EXAMPLE and are assembled from
+ * pieces so no complete credential-looking literal sits in the source.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -24,9 +23,13 @@ function redact(text: string): string {
 // Fake values ---------------------------------------------------------------
 const PHONE = "13800138000"; // 1380013 8000
 const PHONE_2 = "13800131234";
-const ID_BAD_CHECK = "110101199003071230"; // valid check digit would be 3
+const ID_FAKE = "990101199001010019"; // region 99 does not exist; check digit valid
+const ID_FAKE_X = "99010119900101006X";
+const ID_BAD_CHECK = "110101199003071230"; // valid check digit would be 3: kept
 const ID_BAD_CHECK_X = "11010119900307123X";
-const CARD_BAD_LUHN = "6222000000000000001";
+const CARD_FAKE = "6222000000000000004"; // passes Luhn
+const CARD_FAKE_16 = "4000000000000002"; // public test card number
+const CARD_BAD_LUHN = "6222000000000000001"; // fails Luhn: kept
 const CARD_BAD_LUHN_16 = "4000000000000001";
 const EMAIL = "fixture.owner@example.test";
 const SK = A("sk-", "EXAMPLE", "000000000000000");
@@ -92,7 +95,8 @@ describe("redacts the formats it claims", () => {
   });
 
   test("is idempotent: redacting twice changes nothing more", () => {
-    const once = redact(`${EMAIL} ${PHONE} api_key=${PASS} ${JWT}`);
+    const once = redact(`${EMAIL} ${PHONE} api_key=${PASS} ${JWT} 身份证${ID_FAKE} 卡号${CARD_FAKE} 密码：${PASS} 住在北京市朝阳区建国路88号 lives at 123 Main Street call 4155552671`);
+    expect(once).not.toMatch(/\d{4}/);
     const twice = sanitizeSensitiveText(once);
     expect(twice.value).toBe(once);
     expect(twice.count).toBe(0);
@@ -124,10 +128,22 @@ describe("redacts the formats it claims", () => {
     expect(many.count).toBe(6);
     expect(entry.text).toBe(`call ${PHONE}`); // input not mutated
   });
+
+  test("a numeric sessionId is treated as text instead of throwing", () => {
+    const entry = {
+      text: "hello",
+      role: "user" as const,
+      timestamp: "2026-01-01T00:00:00Z",
+      sessionId: 12345 as unknown as string,
+      source: "cc" as const,
+      file: "a.jsonl",
+    };
+    expect(sanitizeCorpusEntry(entry)).toEqual({ value: { ...entry, sessionId: "12345" }, count: 0 });
+  });
 });
 
 // ---------------------------------------------------------------------------
-// Left alone today (ordinary numbers and words)
+// Left alone (ordinary numbers and words)
 // ---------------------------------------------------------------------------
 
 const KEPT = [
@@ -148,6 +164,28 @@ const KEPT = [
   "the secret ingredient is love",
   "我们的 token 用量是 12345678",
   "order=1380013800012",
+  // An 18-digit number whose ID check digit does not hold is not an ID
+  // (order numbers, serials).
+  `编号${ID_BAD_CHECK}`,
+  `编号 ${ID_BAD_CHECK_X}`,
+  // 16-19 digits that fail the Luhn check are not a card number.
+  `单号${CARD_BAD_LUHN}`,
+  `ref ${CARD_BAD_LUHN_16}`,
+  // Wording close to the new password / key rules.
+  "密码是不是太简单",
+  "口令为空",
+  "api key settings",
+  "your api key documentation",
+  // Chinese road without a house number, or a number with no administrative
+  // area, is not treated as an address.
+  "朝阳区建国路",
+  "中山路10号",
+  "广州市区走了10号线",
+  // English: lowercase street names are not recognised (see README).
+  "123 main street",
+  "PO Box 12",
+  "幸福小区5栋302",
+  "市场部在中山路10号开会",
 ];
 
 describe("does not touch ordinary numbers and words", () => {
@@ -157,126 +195,110 @@ describe("does not touch ordinary numbers and words", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Misses (pinned). Each group: the samples pass through unchanged today.
+// Formerly missed (PR #2 miss table), one assertion per sample
 // ---------------------------------------------------------------------------
 
-const MISSES: Record<string, Array<[string, string]>> = {
-  "phone formats": [
-    ["spaces 3-4-4", "电话 138 0013 8000"],
-    ["dashes 3-4-4", "电话 138-0013-8000"],
-    ["+86 with no space", `电话+86${PHONE}`],
-    ["+86 with dashes", "电话 +86-138-0013-8000"],
-    ["fullwidth digits", "电话１３８００１３８０００"],
-    ["split by a line break", "电话138001\n38000"],
-    ["mainland landline", "电话区号 020-12345678"],
-  ],
-  "ID card (no rule)": [
-    ["18 digits", `身份证${ID_BAD_CHECK}`],
-    ["ending in X", `身份证 ${ID_BAD_CHECK_X}`],
-    ["grouped with spaces", "身份证 110101 19900307 1230"],
-    ["fullwidth digits", "身份证１１０１０１１９９００３０７１２３０"],
-  ],
-  "bank card (no rule)": [
-    ["19 digits", `卡号${CARD_BAD_LUHN}`],
-    ["grouped 4-4-4-4-3", "卡号 6222 0000 0000 0000 001"],
-    ["dashes", "卡号 6222-0000-0000-0000-001"],
-    ["16 digits", `card ${CARD_BAD_LUHN_16}`],
-  ],
-  "email variants": [
-    ["fullwidth at sign", "邮箱 fixture.owner＠example.test"],
-    ["percent-encoded in URL", "https://x.test/?email=fixture.owner%40example.test"],
-    ["[at] spelling", "邮箱 fixture.owner [at] example.test"],
-  ],
-  "Chinese address": [
-    ["street + compound + unit", "住在北京市朝阳区建国路88号院3号楼2单元501室"],
-    ["labelled address", "地址：广州市天河区珠江新城华夏路10号"],
-  ],
-  "password and key wording": [
-    ["密码 with colon", `密码：${PASS}`],
-    ["密码是", `密码是 ${PASS}`],
-    ["apikey with a space", `apikey ${PASS}`],
-    ["quoted password with spaces", "password=\"EXAMPLE pass 0000\""],
-    ["Stripe-style sk_live_", SK_LIVE],
-    ["Basic auth header", `Authorization: Basic ${BASIC}`],
-  ],
-};
+// [label, input, text that must be gone, expected output]
+const FORMER_MISSES: Array<[string, string, string, string]> = [
+  ["phone: spaces 3-4-4", "电话 138 0013 8000", "0013", "电话 [PHONE_REDACTED]"],
+  ["phone: dashes 3-4-4", "电话 138-0013-8000", "0013", "电话 [PHONE_REDACTED]"],
+  ["phone: +86 with no space", `电话+86${PHONE}`, PHONE, "电话[PHONE_REDACTED]"],
+  ["phone: 0086 with no space", `电话0086${PHONE}`, PHONE, "电话[PHONE_REDACTED]"],
+  ["phone: +86 with dashes", "电话 +86-138-0013-8000", "0013", "电话 [PHONE_REDACTED]"],
+  ["phone: fullwidth digits", "电话１３８００１３８０００", "１３８００", "电话[PHONE_REDACTED]"],
+  ["phone: fullwidth 0086 prefix", "电话００８６１３８００１３８０００", "１３８００", "电话[PHONE_REDACTED]"],
+  ["phone: split by a line break", "电话138001\n38000", "138001", "电话[PHONE_REDACTED]"],
+  ["phone: mainland landline", "电话区号 020-12345678", "12345678", "电话区号 [PHONE_REDACTED]"],
+  ["ID: 18 digits", `身份证${ID_FAKE}`, ID_FAKE, "身份证[ID_REDACTED]"],
+  ["ID: ending in X", `身份证 ${ID_FAKE_X}`, ID_FAKE_X, "身份证 [ID_REDACTED]"],
+  ["ID: grouped with spaces", "身份证 990101 19900101 0019", "19900101", "身份证 [ID_REDACTED]"],
+  ["ID: fullwidth digits", "身份证９９０１０１１９９００１０１００１９", "９９０１０１", "身份证[ID_REDACTED]"],
+  ["card: 19 digits", `卡号${CARD_FAKE}`, CARD_FAKE, "卡号[CARD_REDACTED]"],
+  ["card: grouped 4-4-4-4-3", "卡号 6222 0000 0000 0000 004", "6222", "卡号 [CARD_REDACTED]"],
+  ["card: dashes", "卡号 6222-0000-0000-0000-004", "6222", "卡号 [CARD_REDACTED]"],
+  ["card: 16 digits", `card ${CARD_FAKE_16}`, CARD_FAKE_16, "card [CARD_REDACTED]"],
+  ["email: fullwidth at sign", "邮箱 fixture.owner＠example.test", "fixture.owner", "邮箱 [EMAIL_REDACTED]"],
+  ["email: percent-encoded in URL", "https://x.test/?email=fixture.owner%40example.test", "fixture.owner", "https://x.test/?email=[EMAIL_REDACTED]"],
+  ["email: [at] spelling", "邮箱 fixture.owner [at] example.test", "fixture.owner", "邮箱 [EMAIL_REDACTED]"],
+  ["address: street + compound + unit", "住在北京市朝阳区建国路88号院3号楼2单元501室", "建国路", "住在[ADDRESS_REDACTED]"],
+  ["address: labelled", "地址：广州市天河区珠江新城华夏路10号", "华夏路", "地址：[ADDRESS_REDACTED]"],
+  ["password: 密码 with colon", `密码：${PASS}`, PASS, "[SECRET_REDACTED]"],
+  ["password: 密码是", `密码是 ${PASS}`, PASS, "[SECRET_REDACTED]"],
+  ["password: 口令为", "口令为 abcd1234", "abcd1234", "[SECRET_REDACTED]"],
+  ["key: apikey with a space", `apikey ${PASS}`, PASS, "[SECRET_REDACTED]"],
+  ["key: api key with a space", `api key ${PASS}`, PASS, "[SECRET_REDACTED]"],
+  ["key: api-key with a colon", `api-key: ${PASS}`, PASS, "[SECRET_REDACTED]"],
+  ["password: quoted value with spaces", "password=\"EXAMPLE pass 0000\"", "EXAMPLE pass", "[SECRET_REDACTED]"],
+  ["key: Stripe-style sk_live_", SK_LIVE, SK_LIVE, "[API_KEY_REDACTED]"],
+  ["key: Stripe-style sk_test_", A("sk_", "test_", "EXAMPLE", "00000000"), "EXAMPLE", "[API_KEY_REDACTED]"],
+  ["auth: Basic header", `Authorization: Basic ${BASIC}`, BASIC, "Authorization: Basic [TOKEN_REDACTED]"],
+  ["key: wrapped across two lines", A("sk-", "EXAMPLE", "0000\n0000000000"), "EXAMPLE", "[API_KEY_REDACTED]"],
+];
 
-describe("misses", () => {
-  for (const [group, samples] of Object.entries(MISSES)) {
-    test.failing(`pinned miss: ${group} should be redacted`, () => {
-      for (const [, input] of samples) expect(sanitizeSensitiveText(input).count).toBeGreaterThan(0);
-    });
-
-    test(`current behaviour (pinned miss): ${group} passes through unchanged`, () => {
-      for (const [label, input] of samples) {
-        expect({ label, ...sanitizeSensitiveText(input) }).toEqual({ label, value: input, count: 0 });
-      }
-    });
-  }
-
-  // A key wrapped across two lines leaks its first half; the second half is
-  // only hidden because the 10-digit tail happens to look like a phone number.
-  test.failing("pinned miss: a key wrapped across lines should be fully redacted", () => {
-    expect(redact(A("sk-", "EXAMPLE", "0000\n0000000000"))).not.toContain("EXAMPLE");
+describe("formerly missed formats are redacted", () => {
+  test.each(FORMER_MISSES)("%s", (_label, input, secret, output) => {
+    const result = sanitizeSensitiveText(input);
+    expect(result.value).not.toContain(secret);
+    expect(result.value).toBe(output);
+    expect(result.count).toBe(1);
   });
 
-  test("current behaviour (pinned miss): wrapped key keeps its first line", () => {
-    expect(redact(A("sk-", "EXAMPLE", "0000\n0000000000"))).toBe(A("sk-", "EXAMPLE", "0000\n[PHONE_REDACTED]"));
+  test("more address forms: verbs before the address stay, English with CJK street names is caught", () => {
+    expect(redact("我昨天去了北京市朝阳区建国路88号")).toBe("我昨天去了[ADDRESS_REDACTED]");
+    expect(redact("lives at 88 中山 Road")).toBe("lives at [ADDRESS_REDACTED]");
+    expect(redact("350 5th Ave")).toBe("[ADDRESS_REDACTED]");
+    expect(redact("12B Baker Street")).toBe("[ADDRESS_REDACTED]");
+  });
+
+  test("a ten-digit number after a phone word is redacted and the word stays", () => {
+    expect(redact("call me at 4155552671")).toBe("call me at [PHONE_REDACTED]");
+    expect(redact("tel:4155552671")).toBe("tel:[PHONE_REDACTED]");
+    expect(redact("电话 4155552671")).toBe("电话 [PHONE_REDACTED]");
+    expect(redact("415-555-2671")).toBe("[PHONE_REDACTED]");
+  });
+
+  test("a wrapped key does not swallow an ordinary next line", () => {
+    expect(redact(A("sk-", "EXAMPLE", "000000000000000\nThen 2024 went"))).toBe("[API_KEY_REDACTED]\nThen 2024 went");
+  });
+
+  test("a short sk- word is not a key", () => {
+    expect(redact("we use sk-learn here")).toBe("we use sk-learn here");
   });
 });
 
 // ---------------------------------------------------------------------------
-// False positives (pinned)
+// Former false positives (PR #2 false-positive table), one assertion each
 // ---------------------------------------------------------------------------
 
-// The address rule is case-insensitive, lets [\w\s]+ run across words and
-// line breaks, and has no word boundary before the street suffix, so any
-// number followed by a word ending in st/rd/dr/ln/ct/ave is swallowed.
-const ADDRESS_FALSE_POSITIVES: Array<[string, string]> = [
-  ["Read 3 books last week", "Read [ADDRESS_REDACTED] week"],
-  ["Top 10 best tools", "Top [ADDRESS_REDACTED] tools"],
-  ["step 2 is the hard part", "step [ADDRESS_REDACTED] part"],
-  ["I have 2 dogs and 3 cats at least", "I have [ADDRESS_REDACTED]"],
-  ["In 2024 I moved to a new Court", "In [ADDRESS_REDACTED]"],
-  ["Chapter 1\nThe first", "Chapter [ADDRESS_REDACTED]"],
-  ["We shipped 3 features in the first week", "We shipped [ADDRESS_REDACTED] week"],
+const FORMER_FALSE_POSITIVES = [
+  // Address rule: suffix must be a whole word after capitalised name words on
+  // the same line.
+  "Read 3 books last week",
+  "Top 10 best tools",
+  "step 2 is the hard part",
+  "I have 2 dogs and 3 cats at least",
+  "In 2024 I moved to a new Court",
+  "Chapter 1\nThe first",
+  "We shipped 3 features in the first week",
+  // Ten-digit rule: needs separators or a phone word.
+  "created_at 1733650000 ok",
+  "订单量 1234567890 单",
+  "2025-12-08 13:45:00 1234567890",
 ];
 
-// Any run of exactly ten digits matches the North American phone rule,
-// including Unix timestamps in seconds and plain counts.
-const TEN_DIGIT_FALSE_POSITIVES: Array<[string, string]> = [
-  ["created_at 1733650000 ok", "created_at [PHONE_REDACTED] ok"],
-  ["订单量 1234567890 单", "订单量 [PHONE_REDACTED] 单"],
-  ["2025-12-08 13:45:00 1234567890", "2025-12-08 13:45:00 [PHONE_REDACTED]"],
-];
-
-describe("false positives", () => {
-  test.failing("pinned false positive: ordinary English with a number is not an address", () => {
-    for (const [input] of ADDRESS_FALSE_POSITIVES) expect(redact(input)).toBe(input);
-  });
-
-  test("current behaviour (pinned false positive): address rule swallows ordinary English", () => {
-    for (const [input, output] of ADDRESS_FALSE_POSITIVES) expect(redact(input)).toBe(output);
-  });
-
-  test.failing("pinned false positive: ten-digit timestamps and counts are not phone numbers", () => {
-    for (const [input] of TEN_DIGIT_FALSE_POSITIVES) expect(redact(input)).toBe(input);
-  });
-
-  test("current behaviour (pinned false positive): ten-digit numbers become [PHONE_REDACTED]", () => {
-    for (const [input, output] of TEN_DIGIT_FALSE_POSITIVES) expect(redact(input)).toBe(output);
+describe("former false positives are left alone", () => {
+  test.each(FORMER_FALSE_POSITIVES)("%s", (input) => {
+    expect(sanitizeSensitiveText(input)).toEqual({ value: input, count: 0 });
   });
 });
 
 // ---------------------------------------------------------------------------
-// Performance (pinned)
+// Performance
 // ---------------------------------------------------------------------------
 
-// The address rule backtracks over every following word for every digit, so
-// text made of many short numbers ("1 2 3 ..." tables, logs) costs time that
-// grows with the square of its length. Eight times the input should cost
-// about 8x the time (text of the same size made of "1 word" pairs measures
-// about 8.4x here); today it costs 55-70x.
+// Every rule now does bounded work per character, so eight times the input
+// should cost about eight times the time (it used to cost 55-70x because the
+// old address rule backtracked over every following word for every digit).
 let cachedRatio: number | undefined;
 function scalingRatio(): number {
   if (cachedRatio !== undefined) return cachedRatio;
@@ -294,12 +316,29 @@ function scalingRatio(): number {
 }
 
 describe("performance", () => {
-  test.failing("pinned: redaction time grows roughly linearly with input made of many numbers", () => {
+  test("redaction time grows roughly linearly with input made of many numbers", () => {
     expect(scalingRatio()).toBeLessThan(24);
   }, 30_000);
 
-  test("current behaviour (pinned): 8x more numeric text costs more than 24x the time", () => {
-    expect(scalingRatio()).toBeGreaterThan(24);
+  test("400,000 characters of plain digits are redacted in under 2 seconds", () => {
+    const text = "1".repeat(400_000);
+    const start = performance.now();
+    sanitizeSensitiveText(text);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }, 30_000);
+
+  test("400,000 characters of '1 1 1 ...' are redacted in under 2 seconds", () => {
+    const text = "1 ".repeat(200_000);
+    const start = performance.now();
+    sanitizeSensitiveText(text);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }, 30_000);
+
+  test("400,000 characters of address-like Chinese are redacted in under 2 seconds", () => {
+    const text = "市区县路".repeat(100_000);
+    const start = performance.now();
+    sanitizeSensitiveText(text);
+    expect(performance.now() - start).toBeLessThan(2_000);
   }, 30_000);
 
   test("ordinary prose of the same size stays fast", () => {
