@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CloneConfig } from "../src/config.js";
 import { ingest, INGEST_MANIFEST } from "../src/ingest.js";
-import { parseCodexDir } from "../src/parsers.js";
+import { parseArticlesDir, parseCCDir, parseCodexDir, parseGeminiDir, parseMarkdownDir } from "../src/parsers.js";
 import { refine, REFINE_MANIFEST } from "../src/refine.js";
 import { STALE_DIR } from "../src/stale.js";
 
@@ -228,6 +228,46 @@ describe(".stale/ is never read as corpus", () => {
     const result = parseCodexDir(dir);
     expect(result.filesScanned).toBe(1);
     expect(result.entries.map((e) => e.file)).toEqual(["new.jsonl"]);
+  });
+
+  test("the Gemini scan skips .stale/ at any depth too", () => {
+    const dir = tempDir();
+    const session = JSON.stringify({
+      sessionId: "fixture-gemini",
+      startTime: "2026-01-01T00:00:00Z",
+      messages: [{ type: "user", content: "A made-up Gemini prompt that is long enough to keep. " + "padding ".repeat(20) }],
+    });
+    mkdirSync(join(dir, STALE_DIR, "2026-01-01T00-00-00-000Z", "chats"), { recursive: true });
+    mkdirSync(join(dir, "project", STALE_DIR), { recursive: true });
+    mkdirSync(join(dir, "project", "chats"), { recursive: true });
+    writeFileSync(join(dir, STALE_DIR, "2026-01-01T00-00-00-000Z", "chats", "session-old.json"), session);
+    writeFileSync(join(dir, "project", STALE_DIR, "session-older.json"), session);
+    writeFileSync(join(dir, "project", "chats", "session-new.json"), session);
+    const result = parseGeminiDir(dir);
+    expect(result.filesScanned).toBe(1);
+    expect(result.entries.map((e) => e.file)).toEqual(["session-new.json"]);
+  });
+
+  test("the scans that read one directory only (CC, memory, articles) do not look into .stale/ either", () => {
+    const dir = tempDir();
+    const stale = join(dir, STALE_DIR, "2026-01-01T00-00-00-000Z");
+    mkdirSync(stale, { recursive: true });
+    const ccLine = JSON.stringify({
+      type: "user",
+      sessionId: "fixture-session",
+      timestamp: "2026-01-01T00:00:00Z",
+      message: { content: "A made-up user message that was moved away earlier." },
+      note: "padding ".repeat(80),
+    });
+    writeFileSync(join(stale, "old.jsonl"), ccLine + "\n");
+    writeFileSync(join(stale, "old.md"), "# Old\n\n" + ARTICLE_TEXT);
+    writeFileSync(join(stale, "old.txt"), ARTICLE_TEXT);
+    for (const parse of [parseCCDir, parseMarkdownDir, parseArticlesDir]) {
+      const result = parse(dir);
+      expect(result.entries).toEqual([]);
+      expect(result.filesScanned).toBe(0);
+      expect(result.errors).toEqual([]);
+    }
   });
 });
 
