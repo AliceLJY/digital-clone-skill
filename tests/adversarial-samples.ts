@@ -23,6 +23,13 @@
  * never renumber, because tests/adversarial.test.ts lists known gaps by id.
  * Some inputs carry a short Chinese remark in brackets; it is part of the
  * input and must stay as it is.
+ *
+ * Changed expectations (2026-12-08, before merge): "meet me (at) example.com
+ * later" and "look [at] this.file" moved from SHOULD_KEEP (interplay-k07,
+ * interplay-k08) to SHOULD_REDACT (email-at-r01, email-at-r02). "(at)" and
+ * "[at]" between a name and a domain is the obfuscated spelling of an email
+ * address itself; the PR author and the reviewer both judged that redacting
+ * it is the right outcome. The old ids are retired and must not be reused.
  */
 
 export interface AdversarialSample {
@@ -257,6 +264,32 @@ export const SHOULD_REDACT: AdversarialSample[] = [
   { id: "json-escape-r04", category: "JSON 值带反斜杠或另一种引号", input: "{\"password\": \"Fake\\\\Pass0000\"}", mustNotContain: ["Pass0000"], note: "值里有反斜杠" },
   { id: "en-addr-mixed-r01", category: "英文地址大小写混合", input: "45 Oak st", mustNotContain: ["Oak"], note: "名字大写、后缀小写" },
   { id: "en-addr-mixed-r02", category: "英文地址大小写混合", input: "send to 77 Elm avenue please", mustNotContain: ["Elm"], note: "名字大写、后缀小写" },
+  // ---- added before merge (2026-12-08): forms found with fresh samples in review round 3 ----
+  { id: "en-addr-lead-r01", category: "英文地址，门牌号前是介词等", input: "moved from 12 Oakfake Road to here", mustNotContain: ["Oakfake"] },
+  { id: "en-addr-lead-r02", category: "英文地址，门牌号前是介词等", input: "we live on 77 Testing Street", mustNotContain: ["Testing"] },
+  { id: "en-addr-lead-r03", category: "英文地址，门牌号前是介词等", input: "the 221 Example Parkway office", mustNotContain: ["Example Parkway"] },
+  { id: "en-addr-lead-r04", category: "英文地址，门牌号前是介词等", input: "parcel for 40 Demo Court", mustNotContain: ["Demo"], note: "弱后缀 Court" },
+  { id: "en-addr-lead-r05", category: "英文地址，门牌号前是介词等", input: "address of 66 Mock Road", mustNotContain: ["Mock"] },
+  { id: "en-addr-lead-r06", category: "英文地址，门牌号前是介词等", input: "just 3 Fakewood Lane away", mustNotContain: ["Fakewood"] },
+  { id: "en-addr-lead-r07", category: "英文地址，门牌号前是介词等", input: "about 12 demo street i think", mustNotContain: ["demo street"], note: "全小写" },
+  { id: "en-addr-year-r01", category: "英文地址，门牌号像年份", input: "2020 Example Street", mustNotContain: ["Example"] },
+  { id: "en-addr-year-r02", category: "英文地址，门牌号像年份", input: "send to 1999 Sample Avenue", mustNotContain: ["Sample"] },
+  { id: "key-space-r01", category: "api key 只隔空格", input: "apikey " + "EX" + "AMPLE" + "12345", mustNotContain: ["EX" + "AMPLE" + "12345"], note: "值 12 位" },
+  { id: "key-space-r02", category: "api key 只隔空格", input: "api key " + "EX" + "AMPLE" + "1234", mustNotContain: ["EX" + "AMPLE" + "1234"], note: "值 11 位" },
+  { id: "key-space-r03", category: "api key 只隔空格", input: "API KEY 为 " + "EX" + "AMPLE" + "KEY99", mustNotContain: ["EX" + "AMPLE" + "KEY99"], note: "值 12 位" },
+  { id: "password-space-r01", category: "密码只隔空格", input: "password fakelower77", mustNotContain: ["fakelower77"], note: "全小写加数字" },
+  { id: "password-space-r02", category: "密码只隔空格", input: "密码 fake97531 已发你", mustNotContain: ["fake97531"] },
+  { id: "card-between-r01", category: "分组卡号两边都是四位数", input: "转 5000 9011 2233 4455 6671 2028 到期", mustNotContain: ["2233 4455 6671"] },
+  { id: "card-between-r02", category: "分组卡号两边都是四位数", input: "1200 9011 2233 4455 6671 3400", mustNotContain: ["2233 4455 6671"] },
+  { id: "phone-form-r01", category: "手机号其他写法", input: "打这个：1380013 8008", mustNotContain: ["1380013 8008"], note: "7-4 分组" },
+  { id: "phone-form-r02", category: "手机号其他写法", input: "138 0013-8009", mustNotContain: ["0013-8009"], note: "空格和短横混用" },
+  { id: "phone-form-r03", category: "手机号其他写法", input: "138  0013  8002 两个空格", mustNotContain: ["0013  8002"], note: "无电话词的双空格" },
+  { id: "json-key-r05", category: "JSON 键 pass / passphrase", input: "{\"pass\": \"Fake#1234\"}", mustNotContain: ["Fake#1234"] },
+  { id: "json-key-r06", category: "JSON 键 pass / passphrase", input: "{\"passphrase\": \"fake words 99\"}", mustNotContain: ["fake words 99"] },
+  { id: "basic-r10", category: "Basic 头", input: "headers[\"Authorization\"] = \"" + "Ba" + "sic " + "ZmFrZX" + "VzZXI6" + "ZmFrZX" + "Bhc3Mx" + "MjM0" + "\"", mustNotContain: ["ZmFrZXVzZXI6"], note: "下标赋值写法" },
+  { id: "cn-addr-r32", category: "中文地址", input: "送到育英路8号，梧桐苑6栋1203", mustNotContain: ["6栋1203"], note: "门牌后隔逗号的小区楼栋" },
+  { id: "email-at-r01", category: "(at) / [at] 写法的邮箱", input: "meet me (at) example.com later", mustNotContain: ["example.com"], note: "原 interplay-k07" },
+  { id: "email-at-r02", category: "(at) / [at] 写法的邮箱", input: "look [at] this.file", mustNotContain: ["this.file"], note: "原 interplay-k08" },
 ];
 
 export const SHOULD_KEEP: AdversarialSample[] = [
@@ -357,8 +390,6 @@ export const SHOULD_KEEP: AdversarialSample[] = [
   { id: "interplay-k04", category: "规则相互作用", input: "密码：[SECRET_REDACTED]" },
   { id: "interplay-k05", category: "规则相互作用", input: "token is [API_KEY_REDACTED]" },
   { id: "interplay-k06", category: "规则相互作用", input: "Authorization: Bearer [TOKEN_REDACTED]" },
-  { id: "interplay-k07", category: "规则相互作用", input: "meet me (at) example.com later" },
-  { id: "interplay-k08", category: "规则相互作用", input: "look [at] this.file" },
   { id: "key-wrap-k01", category: "sk- 换行", input: "note\n2026-12-08 会议纪要" },
   { id: "four-digit-row-k01", category: "一行多个四位数", input: "数值 6431 8128 9723 6197 1372 等", note: "5 个四位数并列" },
   { id: "four-digit-row-k02", category: "一行多个四位数", input: "数值 6500 5090 9227 6691 7184 5796 5810 3843 等", note: "8 个四位数并列" },
@@ -384,6 +415,32 @@ export const SHOULD_KEEP: AdversarialSample[] = [
   { id: "lower-prose-k07", category: "小写非地址句子", input: "version 2 beta rd" },
   { id: "lower-prose-k08", category: "小写非地址句子", input: "need 10 gbps network lane" },
   { id: "lower-prose-k09", category: "小写非地址句子", input: "12 angry men st" },
+  // ---- added before merge (2026-12-08): forms found with fresh samples in review round 3 ----
+  { id: "en-compound-k01", category: "数量词加 road / lane / street", input: "2 hour road trip" },
+  { id: "en-compound-k02", category: "数量词加 road / lane / street", input: "10 year road map" },
+  { id: "en-compound-k03", category: "数量词加 road / lane / street", input: "3 day lane closure" },
+  { id: "en-compound-k04", category: "数量词加 road / lane / street", input: "6 week road works" },
+  { id: "en-compound-k05", category: "数量词加 road / lane / street", input: "24 hour street parking" },
+  { id: "en-compound-k06", category: "数量词加 road / lane / street", input: "100 percent street legal" },
+  { id: "en-compound-k07", category: "数量词加 road / lane / street", input: "7 figure street deal" },
+  { id: "en-compound-k08", category: "数量词加 road / lane / street", input: "Installed 2 Solid State Drive units" },
+  { id: "en-compound-k09", category: "数量词加 road / lane / street", input: "Watched 3 Sunset Boulevard reruns" },
+  { id: "key-space-k01", category: "api key 只隔空格", input: "api key management2025 guide" },
+  { id: "key-space-k02", category: "api key 只隔空格", input: "the api key authentication2 flow" },
+  { id: "password-space-k01", category: "密码只隔空格", input: "密码 reset2024 流程走完了" },
+  { id: "password-space-k02", category: "密码只隔空格", input: "密码 SHA256 加密存库" },
+  { id: "password-space-k03", category: "密码只隔空格", input: "密码 bcrypt12 轮哈希" },
+  { id: "cn-noun-road-k01", category: "「路」结尾的普通名词加 N 号", input: "这条思路3号方案更好" },
+  { id: "cn-noun-road-k02", category: "「路」结尾的普通名词加 N 号", input: "一带一路1号工程启动" },
+  { id: "cn-noun-road-k03", category: "「路」结尾的普通名词加 N 号", input: "网络线路7号机柜断电" },
+  { id: "cn-noun-road-k04", category: "「路」结尾的普通名词加 N 号", input: "高速公路3号出口下" },
+  { id: "cn-noun-road-k05", category: "「路」结尾的普通名词加 N 号", input: "主电路5号端口短路" },
+  { id: "phone-triple-k01", category: "三数并列（分辨率数值）", input: "配置 185 2048 4096" },
+  { id: "phone-triple-k02", category: "三数并列（分辨率数值）", input: "画布 138 1024 2048" },
+  { id: "json-key-k01", category: "JSON 键", input: "{\"reset_password\": \"see docs page\"}" },
+  { id: "json-key-k02", category: "JSON 键", input: "{\"max_token\": \"4096\"}" },
+  { id: "basic-k01", category: "认证头字样的普通句子", input: "Authorization: " + "Ba" + "sic " + "authentication is old" },
+  { id: "basic-k02", category: "认证头字样的普通句子", input: "be" + "arer " + "authentication uses tokens" },
 ];
 
 export interface AdversarialSummary {
