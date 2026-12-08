@@ -2,12 +2,11 @@
  * Boundary tests for src/sanitize.ts: what the redactor catches, what slips
  * through (misses) and what it wrongly removes (false positives).
  *
- * Every privacy sample is synthetic: phone numbers use the 1380013xxxx range;
- * ID numbers that must be redacted use region code 99 (no such province) and
- * a 1990-01-01 birth date, and the ones that must be kept have a wrong check
- * digit; card numbers that must be redacted are all zeros apart from the BIN
- * and the Luhn digit (or a public test number), and the ones that must be kept
- * fail the Luhn check; key-shaped strings carry EXAMPLE and are assembled from
+ * Every privacy sample is synthetic and obviously fake: phone numbers are
+ * 1380013 8000 (the textbook example number); North American numbers use the
+ * fictional 555-01xx range; ID numbers use region code 99 (no such province);
+ * card numbers start with 9 (no card network) or are the public test number
+ * 4242 4242 4242 4242; key-shaped strings carry EXAMPLE and are assembled from
  * pieces so no complete credential-looking literal sits in the source.
  */
 
@@ -22,15 +21,14 @@ function redact(text: string): string {
 
 // Fake values ---------------------------------------------------------------
 const PHONE = "13800138000"; // 1380013 8000
-const PHONE_2 = "13800131234";
 const ID_FAKE = "990101199001010019"; // region 99 does not exist; check digit valid
 const ID_FAKE_X = "99010119900101006X";
-const ID_BAD_CHECK = "110101199003071230"; // valid check digit would be 3: kept
-const ID_BAD_CHECK_X = "11010119900307123X";
-const CARD_FAKE = "6222000000000000004"; // passes Luhn
-const CARD_FAKE_16 = "4000000000000002"; // public test card number
-const CARD_BAD_LUHN = "6222000000000000001"; // fails Luhn: kept
-const CARD_BAD_LUHN_16 = "4000000000000001";
+const ID_BAD_CHECK = "990101199001010010"; // wrong check digit: kept
+const ID_BAD_CHECK_X = "99010119900101001X";
+const CARD_FAKE = "9000000000000000001"; // starts with 9 (no card network), passes Luhn
+const CARD_FAKE_16 = "4242424242424242"; // public card-network test number
+const CARD_BAD_LUHN = "9000000000000000002"; // fails Luhn: kept
+const CARD_BAD_LUHN_16 = "4242424242424241";
 const EMAIL = "fixture.owner@example.test";
 const SK = A("sk-", "EXAMPLE", "000000000000000");
 const SK_ANT = A("sk-ant-", "api03-", "EXAMPLE", "000000000000000");
@@ -54,8 +52,8 @@ const CAUGHT: Array<[string, string, string]> = [
   ["mobile inside Chinese", `我的号码是${PHONE}谢谢`, PHONE],
   ["mobile after +86 and space", `电话 +86 ${PHONE}`, PHONE],
   ["mobile in URL parameter", `https://x.test/?phone=${PHONE}&a=1`, PHONE],
-  ["tel: link", `tel:${PHONE_2}`, PHONE_2],
-  ["North American number", "call +1 (415) 555-2671", "555-2671"],
+  ["tel: link", `tel:${PHONE}`, PHONE],
+  ["North American number", "call +1 (415) 555-0123", "555-0123"],
   ["email", `邮箱 ${EMAIL}`, EMAIL],
   ["mailto", `mailto:${EMAIL}`, EMAIL],
   ["email inside Chinese", `发到${EMAIL}吧`, EMAIL],
@@ -95,7 +93,7 @@ describe("redacts the formats it claims", () => {
   });
 
   test("is idempotent: redacting twice changes nothing more", () => {
-    const once = redact(`${EMAIL} ${PHONE} api_key=${PASS} ${JWT} 身份证${ID_FAKE} 卡号${CARD_FAKE} 密码：${PASS} 住在北京市朝阳区建国路88号 lives at 123 Main Street call 4155552671`);
+    const once = redact(`${EMAIL} ${PHONE} api_key=${PASS} ${JWT} 身份证${ID_FAKE} 卡号${CARD_FAKE} 密码：${PASS} 住在北京市朝阳区建国路88号 lives at 123 Main Street call 4155550123`);
     expect(once).not.toMatch(/\d{4}/);
     const twice = sanitizeSensitiveText(once);
     expect(twice.value).toBe(once);
@@ -211,8 +209,8 @@ const FORMER_MISSES: Array<[string, string, string, string]> = [
   ["ID: grouped with spaces", "身份证 990101 19900101 0019", "19900101", "身份证 [ID_REDACTED]"],
   ["ID: fullwidth digits", "身份证９９０１０１１９９００１０１００１９", "９９０１０１", "身份证[ID_REDACTED]"],
   ["card: 19 digits", `卡号${CARD_FAKE}`, CARD_FAKE, "卡号[CARD_REDACTED]"],
-  ["card: grouped 4-4-4-4-3", "卡号 6222 0000 0000 0000 004", "6222", "卡号 [CARD_REDACTED]"],
-  ["card: dashes", "卡号 6222-0000-0000-0000-004", "6222", "卡号 [CARD_REDACTED]"],
+  ["card: grouped 4-4-4-4-3", "卡号 9000 0000 0000 0000 001", "9000", "卡号 [CARD_REDACTED]"],
+  ["card: dashes", "卡号 9000-0000-0000-0000-001", "9000", "卡号 [CARD_REDACTED]"],
   ["card: 16 digits", `card ${CARD_FAKE_16}`, CARD_FAKE_16, "card [CARD_REDACTED]"],
   ["email: fullwidth at sign", "邮箱 fixture.owner＠example.test", "fixture.owner", "邮箱 [EMAIL_REDACTED]"],
   ["email: percent-encoded in URL", "https://x.test/?email=fixture.owner%40example.test", "fixture.owner", "https://x.test/?email=[EMAIL_REDACTED]"],
@@ -248,10 +246,10 @@ describe("formerly missed formats are redacted", () => {
   });
 
   test("a ten-digit number after a phone word is redacted and the word stays", () => {
-    expect(redact("call me at 4155552671")).toBe("call me at [PHONE_REDACTED]");
-    expect(redact("tel:4155552671")).toBe("tel:[PHONE_REDACTED]");
-    expect(redact("电话 4155552671")).toBe("电话 [PHONE_REDACTED]");
-    expect(redact("415-555-2671")).toBe("[PHONE_REDACTED]");
+    expect(redact("call me at 4155550123")).toBe("call me at [PHONE_REDACTED]");
+    expect(redact("tel:4155550123")).toBe("tel:[PHONE_REDACTED]");
+    expect(redact("电话 4155550123")).toBe("电话 [PHONE_REDACTED]");
+    expect(redact("415-555-0123")).toBe("[PHONE_REDACTED]");
   });
 
   test("a wrapped key does not swallow an ordinary next line", () => {
@@ -347,8 +345,7 @@ describe("performance", () => {
 });
 
 // Round 2 ---------------------------------------------------------------------
-// Public card-network test number (Stripe/Visa test card), passes Luhn.
-const TEST_CARD = "4242424242424242";
+const TEST_CARD = CARD_FAKE_16;
 const TEST_CARD_GROUPED = "4242 4242 4242 4242";
 
 describe("round 2: grouped card numbers next to other numbers", () => {
