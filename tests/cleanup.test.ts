@@ -387,7 +387,7 @@ describe("intentional behaviour guards", () => {
     mkdirSync(join(workspace, "raw"));
     writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine(ARTICLE_TEXT) + "\n");
     quietly(() => refine(workspace));
-    const names = readdirSync(join(workspace, "refined"));
+    const names = readdirSync(join(workspace, "refined")).sort();
     const manifest = readFileSync(join(workspace, REFINE_MANIFEST), "utf-8");
     expect(names).toEqual(["articles-user.md", "articles.jsonl"]);
 
@@ -395,7 +395,7 @@ describe("intentional behaviour guards", () => {
     const result = quietly(() => refine(workspace));
     expect(result.rawMissing).toBe(true);
     expect(result.staleMoved).toEqual([]);
-    expect(readdirSync(join(workspace, "refined"))).toEqual(names);
+    expect(readdirSync(join(workspace, "refined")).sort()).toEqual(names);
     expect(readFileSync(join(workspace, REFINE_MANIFEST), "utf-8")).toBe(manifest);
     expect(existsSync(join(workspace, STALE_DIR))).toBe(false);
   });
