@@ -7,8 +7,7 @@
  * user config or transcript directory is read. No network is used
  * (refresh, the only command that shells out, is not run).
  *
- * src/mcp-server.ts is not covered: it exports nothing and starts the server
- * on import.
+ * src/mcp-server.ts has its own tests in tests/mcp-server.test.ts.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
