@@ -340,9 +340,30 @@ const EN_LOWER_EXTRA_STOPWORDS = [
   "am", "pm", "kb", "mb", "gb", "tb", "kbps", "mbps", "gbps", "mph", "best", "worst", "most", "least",
   "dead", "angry", "men", "women", "people", "dirt", "beta", "alpha", "network", "high",
 ];
-const EN_LOWER_NAME_WORD = `(?:\\d{1,3}(?:st|nd|rd|th)|(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_STOPWORDS].join("|")})\\b)[a-z]{2,20})`;
+/**
+ * Units of time, quantity and measure. A number followed by one of these is
+ * a count ("2 hour road trip", "10 year road map", "24 hour street parking",
+ * "100 percent street legal", "7 figure street deal"), not a house number
+ * and a street name. Listed by kind of word, not by sample: every common
+ * time unit, the usual measures, and the words used for counting people
+ * and things.
+ */
+const EN_UNIT_WORDS = [
+  "second", "seconds", "sec", "secs", "minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs",
+  "day", "days", "night", "nights", "week", "weeks", "month", "months", "year", "years", "yr", "yrs",
+  "decade", "decades", "percent", "pct", "figure", "figures", "digit", "digits", "bit", "bits", "byte",
+  "bytes", "inch", "inches", "foot", "feet", "ft", "yard", "yards", "meter", "meters", "metre", "metres",
+  "kilometer", "kilometers", "kilometre", "kilometres", "acre", "acres", "pound", "pounds", "dollar",
+  "dollars", "euro", "euros", "cent", "cents", "person", "persons", "people", "man", "player", "players",
+  "seat", "seats", "seater", "door", "doors", "story", "storey", "bedroom", "bedrooms", "star", "stars",
+  "stage", "stages", "speed", "piece", "pieces", "item", "items", "point", "points", "page", "pages",
+  "line", "lines", "round", "rounds", "time", "lap", "laps",
+];
+const EN_LOWER_NAME_WORD = `(?:\\d{1,3}(?:st|nd|rd|th)|(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_STOPWORDS, ...EN_UNIT_WORDS].join("|")})\\b)[a-z]{2,20})`;
+/** In a capitalised address the first name word may not be a unit ("A 2 Hour Road Trip"). */
+const EN_NOT_UNIT_WORD = `(?!(?:${EN_UNIT_WORDS.map(anyCase).join("|")})\\b)`;
 /** A capitalised name word before a lowercase suffix ("45 Oak st"); not a function word. */
-const EN_MIXED_NAME_WORD = `(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_STOPWORDS].join("|")})\\b)[A-Z][a-z]{1,19}`;
+const EN_MIXED_NAME_WORD = `(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_STOPWORDS, ...EN_UNIT_WORDS].map(anyCase).join("|")})\\b)[A-Z][a-z]{1,19}`;
 
 // Chinese address, found from the road outwards so it never swallows the
 // sentence in front of it:
@@ -697,14 +718,14 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // before the house number; then every suffix with the long list.
   {
     regex: new RegExp(
-      `${EN_HOUSE_NUMBER_START_STRONG}\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_STRONG_CAPITALISED})\\b\\.?`,
+      `${EN_HOUSE_NUMBER_START_STRONG}\\d{1,5}[A-Za-z]?[ \\t]+${EN_NOT_UNIT_WORD}(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_STRONG_CAPITALISED})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",
   },
   {
     regex: new RegExp(
-      `${EN_HOUSE_NUMBER_START}\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_CAPITALISED})\\b\\.?`,
+      `${EN_HOUSE_NUMBER_START}\\d{1,5}[A-Za-z]?[ \\t]+${EN_NOT_UNIT_WORD}(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_CAPITALISED})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",

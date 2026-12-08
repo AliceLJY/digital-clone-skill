@@ -57,15 +57,13 @@ const KNOWN_GAPS = new Set<string>([
   "phone-k14",
   // 密码：不该打被打（1）
   "password-k11",
-  // 英文地址：不该打被打（7）
-  "en-addr-k10", "en-addr-k11", "en-addr-k12", "en-addr-k14", "en-addr-k15", "en-addr-k25",
-  "en-addr-k26",
+  // 英文地址：不该打被打（5）
+  "en-addr-k10", "en-addr-k11", "en-addr-k12", "en-addr-k14", "en-addr-k25",
   // 十位数：不该打被打（7）
   "ten-digit-k04", "ten-digit-k05", "ten-digit-k06", "ten-digit-k07", "ten-digit-k08", "ten-digit-k09",
   "ten-digit-k10",
-  // 数量词加 road / lane / street：不该打被打（9）
-  "en-compound-k01", "en-compound-k02", "en-compound-k03", "en-compound-k04", "en-compound-k05", "en-compound-k06",
-  "en-compound-k07", "en-compound-k08", "en-compound-k09",
+  // 数量词加 road / lane / street：不该打被打（2）
+  "en-compound-k08", "en-compound-k09",
   // 密码只隔空格：不该打被打（3）
   "password-space-k01", "password-space-k02", "password-space-k03",
   // 「路」结尾的普通名词加 N 号：不该打被打（5）

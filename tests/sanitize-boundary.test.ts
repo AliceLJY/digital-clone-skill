@@ -511,6 +511,8 @@ describe("round 3: English addresses with mixed case, and prose that only looks 
     ["a house number after on", "we live on 77 Elm Street", "we live on [ADDRESS_REDACTED]"],
     ["a house number after of", "the address of 66 Mill Road", "the address of [ADDRESS_REDACTED]"],
     ["a house number shaped like a year", "ship to 2020 Main Street", "ship to [ADDRESS_REDACTED]"],
+    ["a street name that only starts like a unit", "12 Dayton Street", "[ADDRESS_REDACTED]"],
+    ["a lowercase street name that only starts like a unit", "lives at 8 yearwood lane", "lives at [ADDRESS_REDACTED]"],
     ["a lowercase house number shaped like a year", "2024 main street fell", "[ADDRESS_REDACTED] fell"],
   ])("redacts %s", (_label, input, output) => {
     expect(redact(input)).toBe(output);
@@ -518,6 +520,13 @@ describe("round 3: English addresses with mixed case, and prose that only looks 
 
   test.each([
     ["a year after in", "in 2024 main street fell"],
+    ["a time unit after the number", "2 hour road trip"],
+    ["a year count after the number", "10 year road map"],
+    ["a day count before lane", "3 day lane closure"],
+    ["round-the-clock parking", "24 hour street parking"],
+    ["a percentage", "100 percent street legal"],
+    ["a capitalised time unit", "A 2 Hour Road Trip"],
+    ["a capitalised year count", "The 10 Year Road Map"],
     ["a year after since", "since 1999 Main Street changed"],
     ["a count before a weak suffix", "I have 2 Google Drive accounts"],
     ["a capitalised number word in front", "Chapter 2 The Road"],
