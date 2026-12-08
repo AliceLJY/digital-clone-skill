@@ -21,6 +21,7 @@ import { ingest } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, type CorpusReadinessReport } from "./readiness.js";
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import type { MoveFailure } from "./stale.js";
 
@@ -59,6 +60,18 @@ function stripWorkspace(workspace: string, value: string): string {
     out = out.split(prefix).join("");
   }
   return out;
+}
+
+/** Write the home directory prefix as `~/`, so a path outside the workspace does not name the user. */
+function homeAsTilde(value: string): string {
+  const home = homedir();
+  if (!home || home === sep) return value;
+  return value.split(resolve(home) + sep).join("~/");
+}
+
+/** Free text for a tool result: workspace paths made relative, the home directory written as `~/`. */
+function tidyPaths(workspace: string, value: string): string {
+  return homeAsTilde(stripWorkspace(workspace, value));
 }
 
 /**
@@ -106,7 +119,7 @@ export function ingestTool(config: CloneConfig, args: { source: IngestSource; no
   ];
   // Same wording as the CLI's ingest command.
   for (const kept of summary.carriedOver) {
-    lines.push(`Not read this run: ${kept.source} (${stripWorkspace(ws, kept.reason)}); kept the ${kept.entries} entries from an earlier ingest`);
+    lines.push(`Not read this run: ${kept.source} (${tidyPaths(ws, kept.reason)}); kept the ${kept.entries} entries from an earlier ingest`);
   }
   for (const part of summary.partialReads) {
     lines.push(part.earlierRaw
@@ -264,6 +277,10 @@ export function readCorpusTool(
  * Run a handler with the config. A config.json that exists but cannot be used
  * is reported as an MCP error result naming the file and the reason; the
  * server keeps running and nothing falls back to the default config.
+ *
+ * A handler that throws (a file it could not read or write) also becomes an
+ * error result, with workspace paths in the message made relative. Left to
+ * the SDK, the message would go out as it is, absolute paths included.
  */
 function withConfig(getConfig: ConfigProvider, handler: (config: CloneConfig) => ToolResult): ToolResult {
   let config: CloneConfig;
@@ -273,7 +290,11 @@ function withConfig(getConfig: ConfigProvider, handler: (config: CloneConfig) =>
     if (!(err instanceof ConfigError)) throw err;
     return { ...text(err.message), isError: true };
   }
-  return handler(config);
+  try {
+    return handler(config);
+  } catch (err: any) {
+    return { ...text(tidyPaths(config.workspace, String(err?.message ?? err))), isError: true };
+  }
 }
 
 /** The handlers the server registers, keyed by tool name. */

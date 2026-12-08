@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type CloneConfig } from "../src/config.js";
 import {
@@ -366,6 +366,40 @@ describe("mcp-server: ingest and refine notes carried into the tool result", () 
     const message = textOf(ingestTool(config, { source: "articles", no_raw: false }));
     expect(message).toContain("Not read this run: articles (articles: directory not found: ");
     expect(message).toContain("); kept the 1 entries from an earlier ingest");
+  });
+
+  test("ingest: a source directory under the home directory is written with ~/, not the full path", () => {
+    const { config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+
+    // Never created: only its name is used.
+    const missing = `dc-mcp-test-missing-${process.pid}-${Date.now()}`;
+    config.sources.articles.path = `~/${missing}`;
+    const message = textOf(ingestTool(config, { source: "articles", no_raw: false }));
+    expect(message).toContain(`Not read this run: articles (articles: directory not found: ~/${missing}); kept the 1 entries from an earlier ingest`);
+    expect(message).not.toContain(homedir());
+  });
+
+  test("a handler that throws becomes an error result with workspace-relative paths", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    // refine cannot create refined/, and stats cannot list it: a regular file has its name.
+    writeFileSync(join(config.workspace, "refined"), "in the way", "utf-8");
+    const handlers = toolHandlers(() => config);
+
+    const refined = handlers.clone_refine({ skip_sanitize: false });
+    expect(refined.isError).toBe(true);
+    expect(textOf(refined)).toMatch(/^EEXIST: .*'refined'$/);
+    expectNoAbsolutePaths(textOf(refined), root);
+
+    const stats = handlers.clone_stats();
+    expect(stats.isError).toBe(true);
+    expect(textOf(stats)).toMatch(/^ENOTDIR: .*'refined'$/);
+    expectNoAbsolutePaths(textOf(stats), root);
+
+    // The server is still usable afterwards.
+    rmSync(join(config.workspace, "refined"));
+    expect(handlers.clone_stats().isError).toBeUndefined();
   });
 
   test("ingest: a partly read source names where the earlier raw file was kept, relative to the workspace", () => {
