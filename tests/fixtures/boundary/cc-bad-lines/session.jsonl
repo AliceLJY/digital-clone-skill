@@ -1,0 +1,10 @@
+{"type":"user","sessionId":"fixture-session","timestamp":"2026-01-01T00:00:00Z","message":{"content":"good line number one is here"},"note":"Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. "}
+{this is not json at all
+{"type":"user","sessionId":"fixture-session","timestamp":"2026-01-01T00:00:00Z","message":{"content":"good line number two after the bad one"},"note":"Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. "}
+{"type":"user","message":{"content":[null,{"type":"text","text":"array with a null item inside"}]},"note":"Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. "}
+{"type":"user","message":{"content":12345},"note":"Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. "}
+{"type":"assistant","message":{"content":[{"type":"text","text":42},{"type":"text","text":"assistant reply that is long enough to keep"}]},"note":"Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. "}
+null
+[]
+{"type":"user","sessionId":"fixture-session","timestamp":"2026-01-01T00:00:00Z","message":{"content":"good line number three before the cut"},"note":"Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. Synthetic fixture padding so the file passes the parser size floor. "}
+{"type":"user","message":{"content":"truncated last line that never clo
