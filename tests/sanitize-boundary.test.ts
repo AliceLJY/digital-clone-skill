@@ -563,3 +563,34 @@ describe("round 2: ID numbers", () => {
     expect(redact(input)).toBe(input);
   });
 });
+
+// Adversarial inputs, each 400,000 characters. Before round 2 the first five
+// took 1.6-28 seconds on a cloud test machine.
+function timed(text: string): number {
+  const start = performance.now();
+  sanitizeSensitiveText(text);
+  return performance.now() - start;
+}
+const N = 400_000;
+
+describe("round 2: performance on adversarial inputs", () => {
+  test.each([
+    ["dotted string with no spaces (URL credentials rule)", "a.".repeat(N / 2)],
+    ["dotted scheme-like string", "a.b-c+".repeat(N / 6)],
+    ["unclosed private-key headers", "-----BEGIN PRIVATE KEY-----".repeat(Math.floor(N / 27))],
+    ["unclosed RSA private-key headers on separate lines", "-----BEGIN RSA PRIVATE KEY-----\n".repeat(Math.floor(N / 32))],
+    ["JWT-like prefix repeated", "eyJ-".repeat(N / 4)],
+    ["sk- prefix repeated", "sk-".repeat(N / 3)],
+    ["Slack-like prefix repeated", "xoxb-".repeat(N / 5)],
+    ["email-like domain with no TLD", `x@${"a.".repeat(N / 2)}`],
+    ["Chinese: admin units with no road", `${"某市".repeat(N / 2)}路1号`],
+    ["Chinese: road suffixes with numbers and no 号", "市区县路1".repeat(N / 5)],
+    ["Chinese: long names before road suffixes", "区某某某某某某某某某某路1".repeat(N / 13)],
+    ["Chinese: road, number, 号 repeated", "中山路1号".repeat(N / 5)],
+    ["Chinese: house number then a very long estate name", `路1号${"某".repeat(N)}`],
+    ["grouped digits", "4242 ".repeat(N / 5)],
+    ["phone words with no number", "电话".repeat(N / 2)],
+  ])("%s stays under 2 seconds", (_label, text) => {
+    expect(timed(text)).toBeLessThan(2_000);
+  }, 60_000);
+});

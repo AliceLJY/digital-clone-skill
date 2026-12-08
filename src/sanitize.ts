@@ -8,10 +8,15 @@
  * in README.md ("Privacy boundary") and nothing else; text must still be
  * checked by a person before it is shared or uploaded.
  *
- * Every rule is written so that one scan over the input does a bounded amount
- * of work per character (no nested open-ended quantifiers, and runs that can
- * be long are anchored at the start of the run with a lookbehind), so time
- * grows linearly with input size.
+ * Performance: rules are written so that one scan does a bounded amount of
+ * work per character (no nested open-ended quantifiers; runs that can be long
+ * are anchored at the start of the run with a lookbehind; private keys and
+ * Chinese addresses are found by code instead of one regex). This is a design
+ * goal checked by the adversarial inputs in tests/sanitize-boundary.test.ts
+ * ("performance"), not a proof: an earlier version claimed to be fully
+ * linear and was not (a 400,000-character dotted string took seconds). Some
+ * rules still backtrack over one run of characters, which stays roughly
+ * linear in practice but is not guaranteed for every input.
  */
 
 import type { CorpusEntry } from "./parsers.js";
@@ -294,13 +299,35 @@ function redactChineseAddresses(text: string): SanitizationResult<string> {
   return { value: count ? out + text.slice(copied) : text, count };
 }
 
+/**
+ * PEM private key blocks, from a BEGIN ... PRIVATE KEY----- line to the
+ * matching END line. Written as code so a header with no END after it costs
+ * one scan, not one scan per header (a regex with a lazy [\s\S]*? would read
+ * to the end of the text again for every unclosed header).
+ */
+const PRIVATE_KEY_BEGIN = /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----/g;
+const PRIVATE_KEY_END = /-----END(?: [A-Z0-9]+)* PRIVATE KEY-----/g;
+function redactPrivateKeys(text: string): SanitizationResult<string> {
+  let out = "";
+  let copied = 0;
+  let count = 0;
+  PRIVATE_KEY_BEGIN.lastIndex = 0;
+  for (let begin = PRIVATE_KEY_BEGIN.exec(text); begin; begin = PRIVATE_KEY_BEGIN.exec(text)) {
+    PRIVATE_KEY_END.lastIndex = PRIVATE_KEY_BEGIN.lastIndex;
+    const end = PRIVATE_KEY_END.exec(text);
+    if (!end) break; // no END after this header, so none after later ones either
+    out += text.slice(copied, begin.index) + "[PRIVATE_KEY_REDACTED]";
+    copied = PRIVATE_KEY_END.lastIndex;
+    count++;
+    PRIVATE_KEY_BEGIN.lastIndex = copied;
+  }
+  return { value: count ? out + text.slice(copied) : text, count };
+}
+
 const SENSITIVE_PATTERNS: SensitiveRule[] = [
+  { apply: redactPrivateKeys },
   {
-    regex: /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?-----END(?: [A-Z0-9]+)* PRIVATE KEY-----/g,
-    replacement: "[PRIVATE_KEY_REDACTED]",
-  },
-  {
-    regex: /\b(?:[a-z][a-z0-9+.-]*:\/\/)(?:[^/\s:@]+):(?:[^@\s/]+)@/gi,
+    regex: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}:\/\/[^/\s:@]{1,256}:[^@\s/]{1,256}@/gi,
     replacement: "[URL_CREDENTIALS_REDACTED]@",
   },
   // HTTP Basic auth: keep the header name, hide the base64 credentials.
@@ -309,19 +336,19 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     replacement: "[TOKEN_REDACTED]",
     redact: (_match, groups) => `${groups[0]}[TOKEN_REDACTED]`,
   },
-  { regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, replacement: "[JWT_REDACTED]" },
+  { regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, replacement: "[JWT_REDACTED]" },
   { regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, replacement: "[AWS_ACCESS_KEY_REDACTED]" },
   { regex: /\bAIza[0-9A-Za-z_-]{30,50}\b/g, replacement: "[GOOGLE_API_KEY_REDACTED]" },
   { regex: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, replacement: "[GITHUB_TOKEN_REDACTED]" },
   { regex: /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g, replacement: "[GITHUB_TOKEN_REDACTED]" },
-  { regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, replacement: "[SLACK_TOKEN_REDACTED]" },
-  { regex: /\b(?:xai-|jina_|npm_|hf_|glpat-)[A-Za-z0-9_-]{16,}\b/g, replacement: "[PROVIDER_TOKEN_REDACTED]" },
+  { regex: /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}\b/g, replacement: "[SLACK_TOKEN_REDACTED]" },
+  { regex: /(?<![A-Za-z0-9_-])(?:xai-|jina_|npm_|hf_|glpat-)[A-Za-z0-9_-]{16,}\b/g, replacement: "[PROVIDER_TOKEN_REDACTED]" },
   { regex: /\b\d{8,12}:[A-Za-z0-9_-]{30,}\b/g, replacement: "[BOT_TOKEN_REDACTED]" },
   { regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, replacement: "Bearer [TOKEN_REDACTED]" },
   // sk-/pk- keys. A key wrapped onto the next line keeps going when that line
   // starts with a run of 8+ key characters that contains a digit.
   {
-    regex: /\b(?:sk|pk)-(?:proj-)?[A-Za-z0-9_-]+(?:\r?\n(?=[A-Za-z0-9_-]{8})(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+)*/gi,
+    regex: /(?<![A-Za-z0-9_-])(?:sk|pk)-(?:proj-)?[A-Za-z0-9_-]+(?:\r?\n(?=[A-Za-z0-9_-]{8})(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+)*/gi,
     replacement: "[API_KEY_REDACTED]",
     redact: (match) => (match.replace(/^(?:sk|pk)-(?:proj-)?/i, "").replace(/\r?\n/g, "").length >= 16
       ? "[API_KEY_REDACTED]"
