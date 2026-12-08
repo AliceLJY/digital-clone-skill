@@ -200,8 +200,14 @@ const MOBILE_WRAPPED = (() => {
   for (let k = 1; k < 11; k++) forms.push(cells.slice(0, k).join("") + "\\r?\\n" + cells.slice(k).join(""));
   return `(?:${forms.join("|")})`;
 })();
-/** 3-4-4 split by the same dash, fullwidth dash or dot both times. */
-const MOBILE_DASHED = `${MOBILE_FIRST}${MOBILE_SECOND}${D}(?:-${D}{4}-|\\uFF0D${D}{4}\\uFF0D|\\.${D}{4}\\.)${D}{4}`;
+/**
+ * 3-4-4 split by the same separator both times: a dash, fullwidth dash, dot,
+ * long dash (— or –) or middle dot (· or ・). Underscores are in
+ * MOBILE_UNDERSCORED, which also needs no word character around it.
+ */
+const MOBILE_DASHED = `${MOBILE_FIRST}${MOBILE_SECOND}${D}(?:-${D}{4}-|\\uFF0D${D}{4}\\uFF0D|\\.${D}{4}\\.|\\u2014${D}{4}\\u2014|\\u2013${D}{4}\\u2013|\\u00B7${D}{4}\\u00B7|\\u30FB${D}{4}\\u30FB)${D}{4}`;
+/** 138_0013_8000, but not inside a file name or identifier (img_138_0013_8000). */
+const MOBILE_UNDERSCORED = `(?<![A-Za-z0-9_\\uFF10-\\uFF19])${MOBILE_FIRST}${MOBILE_SECOND}${D}_${D}{4}_${D}{4}(?![A-Za-z0-9_\\uFF10-\\uFF19])`;
 /** 3-4-4 split by one or two spaces. */
 const MOBILE_SPACED = `${MOBILE_FIRST}${MOBILE_SECOND}${D}[ \\t]{1,2}${D}{4}[ \\t]{1,2}${D}{4}`;
 /**
@@ -213,8 +219,8 @@ const MOBILE_SPACED = `${MOBILE_FIRST}${MOBILE_SECOND}${D}[ \\t]{1,2}${D}{4}[ \\
 const MOBILE_NOT_IN_COLUMN_BEFORE = `(?<![0-9\\uFF10-\\uFF19][ \\t]{0,4}\\r?\\n)`;
 const MOBILE_NOT_IN_COLUMN_AFTER = `(?!\\r?\\n[ \\t]{0,4}[0-9\\uFF10-\\uFF19])`;
 /** No other number may sit right before or after a spaced or dashed form. */
-const MOBILE_SPACED_BEFORE = `(?<![0-9\\uFF10-\\uFF19][ \\t.\\-\\uFF0D]{0,2})`;
-const MOBILE_SPACED_AFTER = `(?![ \\t\\-\\uFF0D]{0,2}[0-9\\uFF10-\\uFF19]|\\.[0-9\\uFF10-\\uFF19])`;
+const MOBILE_SPACED_BEFORE = `(?<![0-9\\uFF10-\\uFF19][ \\t.\\-\\uFF0D\\u2013\\u2014\\u00B7\\u30FB_]{0,2})`;
+const MOBILE_SPACED_AFTER = `(?![ \\t\\-\\uFF0D\\u2013\\u2014\\u00B7\\u30FB_]{0,2}[0-9\\uFF10-\\uFF19]|\\.[0-9\\uFF10-\\uFF19])`;
 /**
  * Mainland mobile prefixes in use for 11-digit numbers, for the spaced 3-4-4
  * rule that has no phone word to lean on. Compiled 2026-12-08 from the MIIT
@@ -548,6 +554,7 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   { regex: new RegExp(`${MOBILE_PREFIX_OR_EDGE}${MOBILE_COMPACT}${NOT_D_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
   { regex: new RegExp(`${MOBILE_NOT_IN_COLUMN_BEFORE}${MOBILE_PREFIX_OR_EDGE}${MOBILE_WRAPPED}${NOT_D_AFTER}${MOBILE_NOT_IN_COLUMN_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
   { regex: new RegExp(`(?:${MOBILE_PREFIX}|${NOT_D_BEFORE}${MOBILE_SPACED_BEFORE})${MOBILE_DASHED}${MOBILE_SPACED_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
+  { regex: new RegExp(`${MOBILE_SPACED_BEFORE}${MOBILE_UNDERSCORED}${MOBILE_SPACED_AFTER}`, "g"), replacement: "[PHONE_REDACTED]" },
   { regex: new RegExp(`(?:${MOBILE_PREFIX_EXPLICIT}|${MOBILE_CUE_BEFORE}${MOBILE_SPACED_BEFORE})${MOBILE_SPACED}${MOBILE_SPACED_AFTER}`, "gi"), replacement: "[PHONE_REDACTED]" },
   // A spaced 3-4-4 with no phone word: the first group must be a mobile
   // prefix in use, the groups split by single spaces, and no other number

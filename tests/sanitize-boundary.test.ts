@@ -512,6 +512,26 @@ describe("round 3: English addresses with mixed case, and prose that only looks 
   });
 });
 
+describe("round 3: more phone separators", () => {
+  test.each([
+    ["a long dash", "电话 138—0013—8000", "电话 [PHONE_REDACTED]"],
+    ["an en dash", "电话 138–0013–8000", "电话 [PHONE_REDACTED]"],
+    ["a middle dot", "138·0013·8000", "[PHONE_REDACTED]"],
+    ["a katakana middle dot", "138・0013・8000", "[PHONE_REDACTED]"],
+    ["underscores", "手机：138_0013_8000。", "手机：[PHONE_REDACTED]。"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["underscores inside a file name", "img_138_0013_8000.jpg"],
+    ["another number after a long dash", "138—0013—8000—12"],
+    ["another number before a long dash", "12—138—0013—8000"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],
