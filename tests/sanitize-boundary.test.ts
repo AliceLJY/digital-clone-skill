@@ -628,6 +628,9 @@ describe("round 3: api key with only a space or 是", () => {
   test.each([
     ["是 in between", `api key 是 ${A("EXAMPLE", "KEY", "0000000000")}`, "[SECRET_REDACTED]"],
     ["an upper-case value with no digit", `apikey ${A("EXAMPLE", "KEY_NO_DIGITS")}`, "[SECRET_REDACTED]"],
+    ["an 11-character value after a space", `api key ${A("EXAMPLE", "1234")}`, "[SECRET_REDACTED]"],
+    ["a 12-character value after a space", `the apikey ${A("EXAMPLE", "12345")} works`, "the [SECRET_REDACTED] works"],
+    ["a 12-character value after 为", `API KEY 为 ${A("EXAMPLE", "KEY99")}`, "[SECRET_REDACTED]"],
   ])("redacts %s", (_label, input, output) => {
     expect(redact(input)).toBe(output);
   });
@@ -636,6 +639,10 @@ describe("round 3: api key with only a space or 是", () => {
     ["a short word with a year", "the api key rotation2024 policy"],
     ["a short setting name", "api key v2-settings page"],
     ["a long lower-case word", "api key internationalization"],
+    ["a long word with a year", "api key management2025 guide"],
+    ["a long word with one digit", "the api key authentication2 flow"],
+    ["a version tag", "api key V3 documentation"],
+    ["digits only", "api key 12345678 个字符以上"],
   ])("keeps %s", (_label, input) => {
     expect(redact(input)).toBe(input);
   });

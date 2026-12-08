@@ -43,8 +43,6 @@ const KNOWN_GAPS = new Set<string>([
   "en-addr-r14", "en-addr-r16", "en-addr-r17", "en-addr-r19", "en-addr-r20", "en-addr-r26",
   // 英文地址，门牌号前是介词等：该打没打（1）
   "en-addr-lead-r04",
-  // api key 只隔空格：该打没打（3）
-  "key-space-r01", "key-space-r02", "key-space-r03",
   // 密码只隔空格：该打没打（2）
   "password-space-r01", "password-space-r02",
   // 分组卡号两边都是四位数：该打没打（2）
@@ -68,8 +66,6 @@ const KNOWN_GAPS = new Set<string>([
   // 数量词加 road / lane / street：不该打被打（9）
   "en-compound-k01", "en-compound-k02", "en-compound-k03", "en-compound-k04", "en-compound-k05", "en-compound-k06",
   "en-compound-k07", "en-compound-k08", "en-compound-k09",
-  // api key 只隔空格：不该打被打（2）
-  "key-space-k01", "key-space-k02",
   // 密码只隔空格：不该打被打（3）
   "password-space-k01", "password-space-k02", "password-space-k03",
   // 「路」结尾的普通名词加 N 号：不该打被打（5）

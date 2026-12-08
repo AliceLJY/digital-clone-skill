@@ -559,14 +559,19 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     replacement: "[SECRET_REDACTED]",
   },
   // "apikey VALUE" / "api key VALUE" / "api key 是 VALUE" with only a space
-  // or 是/为 in between: the value must have 13+ characters and a digit, or be
-  // 16+ upper-case letters and underscores, so "api key settings",
-  // "the api key rotation2024 policy" and "api key v2-settings" are left alone.
+  // or 是/为 in between: the value must have 8+ characters and a digit, or be
+  // 16+ upper-case letters and underscores, so "api key settings" is left
+  // alone. Three shapes are words about a key, not a key: a lowercase word
+  // ending in 1-4 digits ("rotation2024", "management2025"), anything
+  // starting with v and a digit ("v2-settings"), and digits only
+  // ("api key 12345678 个字符"). A length threshold could not tell these
+  // apart from real keys of 8-12 characters.
   {
-    regex: /\bapi[ _-]?key\b(?:[ \t]*(?:是|为|為)[ \t]*|[ \t]+)([^\s"'`,;[\]（(]{13,})/gi,
+    regex: /\bapi[ _-]?key\b(?:[ \t]*(?:是|为|為)[ \t]*|[ \t]+)([^\s"'`,;[\]（(]{8,})/gi,
     replacement: "[SECRET_REDACTED]",
     redact: (_match, groups) => {
       const value = groups[0];
+      if (/^[a-z]+[-_]?\d{1,4}$/.test(value) || /^v\d/i.test(value) || /^\d+$/.test(value)) return null;
       return /\d/.test(value) || /^[A-Z_]{16,}$/.test(value) ? "[SECRET_REDACTED]" : null;
     },
   },
