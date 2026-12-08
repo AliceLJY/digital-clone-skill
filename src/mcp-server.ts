@@ -136,6 +136,12 @@ export function ingestTool(config: CloneConfig, args: { source: IngestSource; no
 export function refineTool(config: CloneConfig, args: { skip_sanitize: boolean }): ToolResult {
   const ws = config.workspace;
   const result = refine(ws, { skipSanitize: args.skip_sanitize });
+  if (result.rawMissing) {
+    // Same lines as the CLI, which exits non-zero here.
+    const lines = ["Nothing refined: no raw/ in the workspace. Run ingest first."];
+    if (existsSync(result.outputDir)) lines.push(REFINED_NOT_UPDATED);
+    return { ...text(lines.join("\n")), isError: true };
+  }
   const lines = [
     `Refine complete: ${result.totalInput} → ${result.totalOutput} entries`,
     `Duplicates removed: ${result.duplicatesRemoved}`,
@@ -160,6 +166,9 @@ export function refineTool(config: CloneConfig, args: { skip_sanitize: boolean }
   return moveFailed ? { ...out, isError: true } : out;
 }
 
+/** The CLI's warning when refine found no raw/ but refined/ is there. */
+export const REFINED_NOT_UPDATED = "refined/ was not updated; it still holds the output of an earlier refine.";
+
 function readinessText(report: CorpusReadinessReport): string {
   return [
     `Corpus readiness: ${report.readiness.toUpperCase()}`,
@@ -173,7 +182,10 @@ function readinessText(report: CorpusReadinessReport): string {
 
 // --- clone_corpus_readiness (and the clone_quality alias) ---
 export function readinessTool(config: CloneConfig): ToolResult {
-  return text(readinessText(assessCorpusReadiness(config.workspace)));
+  const report = readinessText(assessCorpusReadiness(config.workspace));
+  // Without raw/, refine cannot have rebuilt refined/: what is assessed is old output.
+  const stale = !existsSync(join(config.workspace, "raw")) && existsSync(join(config.workspace, "refined"));
+  return text(stale ? `${report}\n${REFINED_NOT_UPDATED}` : report);
 }
 
 // --- clone_stats ---

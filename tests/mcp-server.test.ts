@@ -348,3 +348,44 @@ describe("mcp-server: ingest and refine notes carried into the tool result", () 
     ].join("\n"));
   });
 });
+
+describe("mcp-server: refine with no raw/", () => {
+  test("refine returns an error saying refined/ was not updated; readiness carries the same warning", () => {
+    const { config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    refineTool(config, { skip_sanitize: false });
+    rmSync(join(config.workspace, "raw"), { recursive: true });
+
+    const refined = refineTool(config, { skip_sanitize: false });
+    expect(refined.isError).toBe(true);
+    expect(textOf(refined)).toBe([
+      "Nothing refined: no raw/ in the workspace. Run ingest first.",
+      "refined/ was not updated; it still holds the output of an earlier refine.",
+    ].join("\n"));
+    expect(textOf(refined)).not.toContain("Refine complete");
+
+    const readiness = readinessTool(config);
+    expect(readiness.isError).toBeUndefined();
+    expect(textOf(readiness)).toContain("Volume: 1 entries");
+    expect(textOf(readiness).split("\n").at(-1)).toBe(
+      "refined/ was not updated; it still holds the output of an earlier refine.",
+    );
+  });
+
+  test("with neither raw/ nor refined/, refine is still an error and readiness adds no warning", () => {
+    const root = tempDir();
+    const config: CloneConfig = { target: "", mode: "self", workspace: join(root, "ws"), sources: disabledSources() };
+
+    const refined = refineTool(config, { skip_sanitize: false });
+    expect(refined.isError).toBe(true);
+    expect(textOf(refined)).toBe("Nothing refined: no raw/ in the workspace. Run ingest first.");
+    expect(textOf(readinessTool(config))).not.toContain("refined/ was not updated");
+  });
+
+  test("readiness adds no warning when raw/ is there", () => {
+    const { config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    refineTool(config, { skip_sanitize: false });
+    expect(textOf(readinessTool(config))).not.toContain("refined/ was not updated");
+  });
+});
