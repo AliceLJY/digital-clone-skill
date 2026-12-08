@@ -8,7 +8,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CloneConfig } from "../src/config.js";
@@ -349,5 +349,87 @@ describe("refine with no raw/", () => {
     const result = quietly(() => refine(workspace));
     expect(result.rawMissing).toBe(true);
     expect(readdirSync(workspace)).toEqual([]);
+  });
+});
+
+// Behaviour that is on purpose. These keep a later change from undoing it.
+describe("intentional behaviour guards", () => {
+  function ccConfig(workspace: string, cc: string): CloneConfig {
+    return { target: "Guard Fixture", mode: "self", workspace, sources: { ...sources(), cc: { path: cc, enabled: true } } };
+  }
+  const CC_LINE = JSON.stringify({
+    type: "user",
+    sessionId: "fixture-session",
+    timestamp: "2026-01-01T00:00:00Z",
+    message: { content: "A made-up user message for the guard tests." },
+    note: "padding ".repeat(80),
+  });
+
+  test("when every file of a source is unreadable, the old raw file is kept", () => {
+    const workspace = tempDir();
+    const cc = tempDir();
+    writeFileSync(join(cc, "only.jsonl"), CC_LINE + "\n");
+    quietly(() => ingest(ccConfig(workspace, cc)));
+    const before = readFileSync(join(workspace, "raw", "cc.jsonl"), "utf-8");
+
+    rmSync(join(cc, "only.jsonl"));
+    mkdirSync(join(cc, "only.jsonl"));
+    const summary = quietly(() => ingest(ccConfig(workspace, cc)));
+    expect(summary.sources.cc.files).toBe(0);
+    expect(summary.sources.cc.errors).toHaveLength(1);
+    expect(summary.staleRawMoved).toEqual([]);
+    expect(summary.carriedOver.map((c) => c.source)).toEqual(["cc"]);
+    expect(readFileSync(join(workspace, "raw", "cc.jsonl"), "utf-8")).toBe(before);
+  });
+
+  test("refine with raw/ missing does not move or change anything in refined/", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine(ARTICLE_TEXT) + "\n");
+    quietly(() => refine(workspace));
+    const names = readdirSync(join(workspace, "refined"));
+    const manifest = readFileSync(join(workspace, REFINE_MANIFEST), "utf-8");
+    expect(names).toEqual(["articles-user.md", "articles.jsonl"]);
+
+    rmSync(join(workspace, "raw"), { recursive: true });
+    const result = quietly(() => refine(workspace));
+    expect(result.rawMissing).toBe(true);
+    expect(result.staleMoved).toEqual([]);
+    expect(readdirSync(join(workspace, "refined"))).toEqual(names);
+    expect(readFileSync(join(workspace, REFINE_MANIFEST), "utf-8")).toBe(manifest);
+    expect(existsSync(join(workspace, STALE_DIR))).toBe(false);
+  });
+
+  test("cleanup only moves regular files: a listed name that is a symlink is left, and so is what it points to", () => {
+    const workspace = tempDir();
+    const outside = join(tempDir(), "outside.md");
+    writeFileSync(outside, "a file outside the workspace");
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine(ARTICLE_TEXT) + "\n");
+    quietly(() => refine(workspace));
+    writeFileSync(join(workspace, REFINE_MANIFEST), JSON.stringify({ files: ["articles.jsonl", "articles-user.md", "gemini-user.md"] }));
+    symlinkSync(outside, join(workspace, "refined", "gemini-user.md"));
+
+    const result = quietly(() => refine(workspace));
+    expect(result.moveFailures).toEqual([]);
+    expect(result.leftInPlace.map((f) => f.file)).toEqual(["refined/gemini-user.md"]);
+    expect(lstatSync(join(workspace, "refined", "gemini-user.md")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(outside, "utf-8")).toBe("a file outside the workspace");
+    expect(existsSync(join(workspace, STALE_DIR))).toBe(false);
+  });
+
+  test("the same check applies in raw/", () => {
+    const { workspace, articles, config } = setup();
+    quietly(() => ingest(config));
+    const outside = join(tempDir(), "outside.jsonl");
+    writeFileSync(outside, rawLine("A made-up line that lives outside the workspace.") + "\n");
+    rmSync(join(workspace, "raw", "articles.jsonl"));
+    symlinkSync(outside, join(workspace, "raw", "articles.jsonl"));
+    rmSync(join(articles, "a.md"));
+
+    const summary = quietly(() => ingest(config));
+    expect(summary.staleRawMoved).toEqual([]);
+    expect(summary.leftInPlace.map((f) => f.file)).toEqual(["raw/articles.jsonl"]);
+    expect(readFileSync(outside, "utf-8")).toContain("outside the workspace");
   });
 });
