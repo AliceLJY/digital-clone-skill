@@ -491,6 +491,20 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     regex: /\b(?:api[ _-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b(?:\s*[_=:：]\s*|\s+is\s+)(?:"[^"\n]{8,200}"|'[^'\n]{8,200}'|["']?[^\s"'`,;[\]]{8,}["']?)/gi,
     replacement: "[SECRET_REDACTED]",
   },
+  // "pass: VALUE" / "passcode: VALUE": the value must contain a digit, so
+  // "pass: everything" in a test report is left alone. No "is" form
+  // ("boarding pass is required").
+  {
+    regex: /\b(?:passcode|pass)\b\s*[=:：]\s*(?=["']?[^\s"'`,;[\]]*\d)["']?[^\s"'`,;[\]]{8,}["']?/gi,
+    replacement: "[SECRET_REDACTED]",
+  },
+  // "password VALUE" with only a space in between: the value must have 8+
+  // characters with an upper-case letter, a lower-case letter and a digit,
+  // so "password reset2024" or "password manager" is left alone.
+  {
+    regex: /\b(?:[Pp]ass(?:word|wd|code)|PASS(?:WORD|WD|CODE))\b[ \t]+(?=[^\s"'`,;[\]]*\d)(?=[^\s"'`,;[\]]*[a-z])(?=[^\s"'`,;[\]]*[A-Z])[^\s"'`,;[\]]{8,}/g,
+    replacement: "[SECRET_REDACTED]",
+  },
   // "apikey VALUE" / "api key VALUE" with only a space in between: the value
   // must contain a digit so "api key settings" is left alone.
   {
@@ -508,10 +522,15 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // and must not be followed by a verb saying what happened ("密码 error123
   // 报错").
   {
-    regex: /(?:密码|密碼|口令)(\s*(?:[:：=]|是|为|為)\s*|[ \t]+)["'“]?([^\s㐀-鿿"'“”，。、；;,[\]]{4,})["'”]?(?=([\s\S]{0,6}))/g,
+    regex: /(?:密码|密碼|口令)(\s*(?:[:：=]|就是|是|改成了|改成|改为|改為|设为|設為|设成|换成|換成|为|為)\s*|[ \t]+|)["'“]?([^\s㐀-鿿"'“”，。、；;,[\]]{4,})["'”]?(?=([\s\S]{0,6}))/g,
     replacement: "[SECRET_REDACTED]",
     redact: (_match, groups) => {
       const [separator, value, next] = groups;
+      // "重置密码:https://example.test/reset": a link is where to change it.
+      if (/^[a-z][a-z0-9+.-]{0,30}:\/\//i.test(value)) return null;
+      // "密码FakePass0000" with nothing in between: only a value with 8+
+      // characters, a letter and a digit ("密码MD5加密", "密码123456" stay).
+      if (separator === "" && (value.length < 8 || !/[A-Za-z]/.test(value) || !/\d/.test(value))) return null;
       if (/^\d+(?:[-~～]\d+)?$/.test(value) && /^[位个字次]/.test(next)) return null;
       if (/^\d+[-~～]\d+$/.test(value)) return null;
       if (/^[ \t]+$/.test(separator)) {

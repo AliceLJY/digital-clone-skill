@@ -584,6 +584,30 @@ describe("round 3: more Basic auth forms", () => {
   });
 });
 
+describe("round 3: more password forms", () => {
+  test.each([
+    ["密码 with nothing in between", `密码${PASS}`, "[SECRET_REDACTED]"],
+    ["密码就是", `密码就是${PASS}`, "[SECRET_REDACTED]"],
+    ["密码改成了", `密码改成了${PASS}`, "[SECRET_REDACTED]"],
+    ["password with only a space", `password ${A("Example", "Pass", "0000")}`, "[SECRET_REDACTED]"],
+    ["pass with a colon", `pass: ${PASS}`, "[SECRET_REDACTED]"],
+    ["passcode with a colon", `passcode: ${PASS}`, "[SECRET_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["密码 with a short value and nothing in between", "密码MD5加密"],
+    ["密码 with digits only and nothing in between", "密码123456789"],
+    ["a link after 密码", "重置密码:https://example.test/reset 点这里"],
+    ["password with a lower-case word and a year", "password reset2024"],
+    ["pass with a word and no digit", "pass: everything"],
+    ["boarding pass is", "boarding pass is required"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 3: more Chinese address forms", () => {
   test.each([
     ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],
