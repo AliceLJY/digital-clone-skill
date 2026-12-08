@@ -204,13 +204,13 @@ describe("BOM and line endings", () => {
 // ---------------------------------------------------------------------------
 
 describe("malformed lines", () => {
-  test("good lines around bad ones are kept; non-string text is coerced", () => {
+  test("good lines around bad ones are kept; non-string text is left out", () => {
     expect(texts(parseCCDir(join(boundary, "cc-bad-lines")))).toEqual([
       "good line number one is here",
       "good line number two after the bad one",
       "array with a null item inside",
-      // {"type":"text","text":42} becomes the string "42"
-      "42\nassistant reply that is long enough to keep",
+      // {"type":"text","text":42} is not text: left out, the reply next to it kept
+      "assistant reply that is long enough to keep",
       "good line number three before the cut",
     ]);
   });
@@ -219,7 +219,11 @@ describe("malformed lines", () => {
     const result = parseCCDir(join(boundary, "cc-bad-lines"));
     // The non-JSON line, the bare null, the bare [] and the cut-off last line.
     expect(result.skippedLines).toBe(4);
-    expect(result.errors).toEqual(["session.jsonl: skipped 4 malformed lines"]);
+    // content 12345 and {"type":"text","text":42}
+    expect(result.errors).toEqual([
+      "session.jsonl: skipped 4 malformed lines",
+      "session.jsonl: skipped 2 non-string text values",
+    ]);
     expect(texts(result).some((text) => text.includes("truncated last line"))).toBe(false);
   });
 
@@ -389,6 +393,9 @@ describe("stale raw files", () => {
   test("the ingest summary carries the number of skipped lines", () => {
     const summary = quietly(() => ingest(configFor(tempDir(), "cc", join(boundary, "cc-bad-lines")), "cc", { writeRaw: false }));
     expect(summary.sources.cc.skippedLines).toBe(4);
-    expect(summary.sources.cc.errors).toEqual(["session.jsonl: skipped 4 malformed lines"]);
+    expect(summary.sources.cc.errors).toEqual([
+      "session.jsonl: skipped 4 malformed lines",
+      "session.jsonl: skipped 2 non-string text values",
+    ]);
   });
 });

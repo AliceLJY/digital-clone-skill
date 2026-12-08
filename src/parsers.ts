@@ -40,6 +40,26 @@ function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Join the string `text` values of a message's content items. Any other
+ * value (an object, a number, a boolean) is not text: it is left out and
+ * counted, instead of being written as "[object Object]".
+ */
+function contentText(content: unknown[], wanted: (item: Record<string, any>) => boolean): { text: string; nonString: number } {
+  const parts: string[] = [];
+  let nonString = 0;
+  for (const item of content) {
+    if (!isRecord(item) || !wanted(item)) continue;
+    if (typeof item.text === "string") parts.push(item.text);
+    else if (item.text !== undefined && item.text !== null) nonString++;
+  }
+  return { text: parts.join("\n"), nonString };
+}
+
+function nonStringNote(file: string, count: number): string {
+  return `${file}: skipped ${count} non-string text value${count === 1 ? "" : "s"}`;
+}
+
 function skippedNote(file: string, count: number): string {
   return `${file}: skipped ${count} malformed line${count === 1 ? "" : "s"}`;
 }
@@ -48,13 +68,14 @@ function skippedNote(file: string, count: number): string {
 // CC Transcript Parser
 // ============================================================================
 
-function parseCCTranscript(filePath: string): { entries: CorpusEntry[]; skipped: number } {
+function parseCCTranscript(filePath: string): { entries: CorpusEntry[]; skipped: number; nonString: number } {
   const entries: CorpusEntry[] = [];
   const content = readTextFile(filePath);
   const lines = content.split("\n").filter((l) => l.trim());
   const file = basename(filePath);
   let sessionId = "";
   let skipped = 0;
+  let nonString = 0;
 
   for (const line of lines) {
     let obj: unknown;
@@ -78,10 +99,11 @@ function parseCCTranscript(filePath: string): { entries: CorpusEntry[]; skipped:
           text = msg.content;
         } else if (Array.isArray(msg.content)) {
           // Skip null or non-object items, keep the text next to them.
-          text = msg.content
-            .filter((c: any) => isRecord(c) && c.type === "text")
-            .map((c: any) => (c.text === undefined || c.text === null ? "" : String(c.text)))
-            .join("\n");
+          const joined = contentText(msg.content, (c) => c.type === "text");
+          text = joined.text;
+          nonString += joined.nonString;
+        } else if (msg.content !== undefined && msg.content !== null) {
+          nonString++;
         }
 
         const minLen = obj.type === "user" ? 10 : 20;
@@ -101,7 +123,7 @@ function parseCCTranscript(filePath: string): { entries: CorpusEntry[]; skipped:
     }
   }
 
-  return { entries, skipped };
+  return { entries, skipped, nonString };
 }
 
 export function parseCCDir(dirPath: string): ParseResult {
@@ -122,13 +144,14 @@ export function parseCCDir(dirPath: string): ParseResult {
     try {
       const stat = statSync(filePath);
       if (stat.size < 500) continue;
-      const { entries, skipped } = parseCCTranscript(filePath);
+      const { entries, skipped, nonString } = parseCCTranscript(filePath);
       result.entries.push(...entries);
       result.filesScanned++;
       if (skipped > 0) {
         result.skippedLines += skipped;
         result.errors.push(skippedNote(file, skipped));
       }
+      if (nonString > 0) result.errors.push(nonStringNote(file, nonString));
     } catch (err: any) {
       result.errors.push(`Error parsing ${file}: ${err.message}`);
     }
@@ -248,8 +271,9 @@ export function parseCodexDir(dirPath: string): ParseResult {
 // ============================================================================
 
 /** Throws when the file is not a JSON object, so the caller can report it. */
-function parseGeminiSession(filePath: string): CorpusEntry[] {
+function parseGeminiSession(filePath: string): { entries: CorpusEntry[]; nonString: number } {
   const entries: CorpusEntry[] = [];
+  let nonString = 0;
   const file = basename(filePath);
 
   const data: unknown = JSON.parse(readTextFile(filePath));
@@ -265,7 +289,11 @@ function parseGeminiSession(filePath: string): CorpusEntry[] {
       if (typeof msg.content === "string") {
         text = msg.content;
       } else if (Array.isArray(msg.content)) {
-        text = msg.content.filter((c: any) => isRecord(c) && c.text).map((c: any) => String(c.text)).join("\n");
+        const joined = contentText(msg.content, () => true);
+        text = joined.text;
+        nonString += joined.nonString;
+      } else if (msg.content !== undefined && msg.content !== null) {
+        nonString++;
       }
       if (text.trim().length < 10) continue;
 
@@ -280,7 +308,7 @@ function parseGeminiSession(filePath: string): CorpusEntry[] {
     }
   }
 
-  return entries;
+  return { entries, nonString };
 }
 
 export function parseGeminiDir(dirPath: string): ParseResult {
@@ -313,8 +341,9 @@ export function parseGeminiDir(dirPath: string): ParseResult {
       const stat = statSync(filePath);
       if (stat.size < 100) continue;
       let entries: CorpusEntry[];
+      let nonString = 0;
       try {
-        entries = parseGeminiSession(filePath);
+        ({ entries, nonString } = parseGeminiSession(filePath));
       } catch (err: any) {
         // The whole session file is one JSON document: count it as one skipped line.
         result.skippedLines++;
@@ -323,6 +352,7 @@ export function parseGeminiDir(dirPath: string): ParseResult {
       }
       result.entries.push(...entries);
       result.filesScanned++;
+      if (nonString > 0) result.errors.push(nonStringNote(basename(filePath), nonString));
     } catch (err: any) {
       result.errors.push(`Error parsing ${basename(filePath)}: ${err.message}`);
     }

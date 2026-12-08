@@ -49,6 +49,11 @@ export interface RefineResult {
   notUpdatedRaw: Array<{ file: string; updatedAt: string }>;
   /** Raw lines with text but no "file" field, filled with "<source>:<line number>". */
   filledFileFields: number;
+  /**
+   * Raw lines skipped because "source" is missing or is not a plain name
+   * (letters, digits, - and _). The source names output files.
+   */
+  invalidSourceEntries: number;
   /** True when there was no raw/ to refine from; nothing was read or written. */
   rawMissing: boolean;
 }
@@ -85,6 +90,9 @@ function clearStaleRefined(
   }
   return { unknown, olderOutput };
 }
+
+/** A source name that is safe to use in an output file name. */
+const SOURCE_NAME = /^[A-Za-z0-9_-]+$/;
 
 // ============================================================================
 // Deduplication
@@ -167,6 +175,7 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     notUpdatedRaw: [],
     rawMissing: false,
     filledFileFields: 0,
+    invalidSourceEntries: 0,
   };
 
   if (!existsSync(rawDir)) {
@@ -206,6 +215,12 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
         result.skippedEntries++;
         continue;
       }
+      // The source names output files (<source>-user.md, ...), so only plain
+      // names are accepted: "../x" must not write outside refined/.
+      if (typeof row.source !== "string" || !SOURCE_NAME.test(row.source)) {
+        result.invalidSourceEntries++;
+        continue;
+      }
       // A hand-made or older raw line may lack the bookkeeping fields. Fill
       // them so the line is refined instead of crashing the run: the file
       // becomes "<source>:<line number>", a missing session id is empty.
@@ -219,6 +234,9 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
       if (typeof row.timestamp !== "string") row.timestamp = "";
       allEntries.push(row as CorpusEntry);
     }
+  }
+  if (result.invalidSourceEntries > 0) {
+    console.log(`  Skipped ${result.invalidSourceEntries} raw line(s) whose "source" is missing or not a plain name (letters, digits, - and _ only)`);
   }
   if (result.filledFileFields > 0) {
     console.log(`  ${result.filledFileFields} raw line(s) had no "file" field; filled with <source>:<line number>`);
