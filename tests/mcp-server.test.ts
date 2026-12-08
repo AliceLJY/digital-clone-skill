@@ -6,10 +6,10 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CloneConfig } from "../src/config.js";
+import { loadConfig, type CloneConfig } from "../src/config.js";
 import {
   createServer,
   ingestTool,
@@ -18,9 +18,11 @@ import {
   readinessTool,
   refineTool,
   statsTool,
+  toolHandlers,
 } from "../src/mcp-server.js";
 
 const MCP_SERVER = join(import.meta.dir, "..", "src", "mcp-server.ts");
+const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 const tempDirs: string[] = [];
 function tempDir(): string {
@@ -146,5 +148,76 @@ describe("mcp-server tool handlers", () => {
     const { config } = articlesSetup();
     const ingested = textOf(ingestTool(config, { source: "articles", no_raw: true }));
     expect(ingested).toContain("Raw artifacts: not written (no_raw=true)");
+  });
+});
+
+describe("mcp-server: config.json that cannot be used", () => {
+  const BROKEN: Array<[string, string, string]> = [
+    ["not JSON", "{ not json", "not valid JSON"],
+    ["top level not an object", "[1, 2]", "the top level must be a JSON object"],
+    ["sources not an object", JSON.stringify({ sources: "cc" }), '"sources" must be an object'],
+  ];
+
+  for (const [name, content, reason] of BROKEN) {
+    test(`at startup (${name}): one stderr line like the CLI, non-zero exit, no stack`, () => {
+      const root = tempDir();
+      const cwd = join(root, "cwd");
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, "config.json"), content, "utf-8");
+
+      const server = runBun(cwd, [MCP_SERVER]);
+      expect(server.code).toBe(1);
+      expect(server.stdout).toBe("");
+      const lines = server.stderr.trimEnd().split("\n");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(join(cwd, "config.json"));
+      expect(lines[0]).toContain(reason);
+      expect(server.stderr).not.toMatch(/\bat \S+:\d+|ConfigError:/);
+
+      // Word for word what the CLI says for the same file.
+      const cli = runBun(cwd, [CLI, "stats"]);
+      expect(cli.code).toBe(1);
+      expect(server.stderr).toBe(cli.stderr);
+
+      // Nothing fell back to the default workspace.
+      expect(existsSync(join(cwd, "clone-workspace"))).toBe(false);
+    });
+  }
+
+  test("during a request: every tool returns an MCP error naming the file and reason; the next call reads again", () => {
+    const root = tempDir();
+    const path = join(root, "config.json");
+    writeFileSync(path, "{ not json", "utf-8");
+    const handlers = toolHandlers(lazyConfig(() => loadConfig(path)));
+
+    const results = [
+      handlers.clone_ingest({ source: "all", no_raw: false }),
+      handlers.clone_refine({ skip_sanitize: false }),
+      handlers.clone_corpus_readiness(),
+      handlers.clone_quality(),
+      handlers.clone_stats(),
+      handlers.clone_read_corpus({ role: "user", offset: 0, limit: 5 }),
+    ];
+    for (const result of results) {
+      expect(result.isError).toBe(true);
+      const message = textOf(result);
+      expect(message).toContain(path);
+      expect(message).toContain("not valid JSON");
+      expect(message).not.toMatch(/\bat \S+:\d+/);
+    }
+
+    // Fixing the file is picked up without restarting the server.
+    const { config } = articlesSetup();
+    writeFileSync(path, JSON.stringify(config), "utf-8");
+    const ok = handlers.clone_stats();
+    expect(ok.isError).toBeUndefined();
+    expect(textOf(ok)).toContain("Raw: not yet ingested");
+  });
+
+  test("errors other than a bad config are not swallowed", () => {
+    const handlers = toolHandlers(() => {
+      throw new Error("something else");
+    });
+    expect(() => handlers.clone_stats()).toThrow("something else");
   });
 });

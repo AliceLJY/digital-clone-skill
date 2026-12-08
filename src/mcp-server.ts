@@ -15,7 +15,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { loadConfig, type CloneConfig } from "./config.js";
+import { ConfigError, loadConfig, type CloneConfig } from "./config.js";
 import { ingest } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, type CorpusReadinessReport } from "./readiness.js";
@@ -165,8 +165,40 @@ export function readCorpusTool(
   return text(`Showing ${slice.length} of ${allEntries.length} entries (offset ${offset}):\n\n${body}`);
 }
 
+/**
+ * Run a handler with the config. A config.json that exists but cannot be used
+ * is reported as an MCP error result naming the file and the reason; the
+ * server keeps running and nothing falls back to the default config.
+ */
+function withConfig(getConfig: ConfigProvider, handler: (config: CloneConfig) => ToolResult): ToolResult {
+  let config: CloneConfig;
+  try {
+    config = getConfig();
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    return { ...text(err.message), isError: true };
+  }
+  return handler(config);
+}
+
+/** The handlers the server registers, keyed by tool name. */
+export function toolHandlers(getConfig: ConfigProvider) {
+  return {
+    clone_ingest: (args: { source: IngestSource; no_raw: boolean }) =>
+      withConfig(getConfig, (config) => ingestTool(config, args)),
+    clone_refine: (args: { skip_sanitize: boolean }) =>
+      withConfig(getConfig, (config) => refineTool(config, args)),
+    clone_corpus_readiness: () => withConfig(getConfig, readinessTool),
+    clone_quality: () => withConfig(getConfig, readinessTool),
+    clone_stats: () => withConfig(getConfig, statsTool),
+    clone_read_corpus: (args: { source?: string; role: "user" | "assistant" | "both"; offset: number; limit: number }) =>
+      withConfig(getConfig, (config) => readCorpusTool(config, args)),
+  };
+}
+
 /** Build the server with every tool registered. Reads no config until a tool is called. */
 export function createServer(getConfig: ConfigProvider = lazyConfig()): McpServer {
+  const handlers = toolHandlers(getConfig);
   const server = new McpServer({
     name: "digital-clone",
     version: "3.3.0",
@@ -179,7 +211,7 @@ export function createServer(getConfig: ConfigProvider = lazyConfig()): McpServe
       source: z.enum(["cc", "codex", "gemini", "memory", "articles", "all"]).default("all").describe("Source to scan"),
       no_raw: z.boolean().default(false).describe("Redact in memory and do not write raw corpus artifacts"),
     },
-    async (args) => ingestTool(getConfig(), args),
+    async (args) => handlers.clone_ingest(args),
   );
 
   server.tool(
@@ -188,14 +220,14 @@ export function createServer(getConfig: ConfigProvider = lazyConfig()): McpServe
     {
       skip_sanitize: z.boolean().default(false).describe("Skip the second sanitization pass; ingest always redacts before raw writes"),
     },
-    async (args) => refineTool(getConfig(), args),
+    async (args) => handlers.clone_refine(args),
   );
 
   server.tool(
     "clone_corpus_readiness",
     "Assess corpus sufficiency and generate corpus-readiness-report.md (not a clone-quality score)",
     {},
-    async () => readinessTool(getConfig()),
+    async () => handlers.clone_corpus_readiness(),
   );
 
   // Compatibility alias for existing MCP clients.
@@ -203,14 +235,14 @@ export function createServer(getConfig: ConfigProvider = lazyConfig()): McpServe
     "clone_quality",
     "Deprecated alias for clone_corpus_readiness; returns corpus-readiness labels",
     {},
-    async () => readinessTool(getConfig()),
+    async () => handlers.clone_quality(),
   );
 
   server.tool(
     "clone_stats",
     "Show corpus statistics (raw + refined counts)",
     {},
-    async () => statsTool(getConfig()),
+    async () => handlers.clone_stats(),
   );
 
   server.tool(
@@ -222,7 +254,7 @@ export function createServer(getConfig: ConfigProvider = lazyConfig()): McpServe
       offset: z.number().default(0).describe("Start index"),
       limit: z.number().min(1).max(100).default(20).describe("Max entries to return"),
     },
-    async (args) => readCorpusTool(getConfig(), args),
+    async (args) => handlers.clone_read_corpus(args),
   );
 
   return server;
@@ -231,7 +263,15 @@ export function createServer(getConfig: ConfigProvider = lazyConfig()): McpServe
 /** Entry point when the file is run directly: read config, then serve on stdio. */
 export async function main(): Promise<void> {
   const getConfig = lazyConfig();
-  getConfig();
+  try {
+    getConfig();
+  } catch (err) {
+    // Same one-line message as the CLI (path and reason), no stack trace.
+    if (!(err instanceof ConfigError)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
   const server = createServer(getConfig);
   await server.connect(new StdioServerTransport());
 }
