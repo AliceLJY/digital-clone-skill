@@ -47,6 +47,8 @@ export interface RefineResult {
    * (the source was not read, or not part of that run). Refined as they are.
    */
   notUpdatedRaw: Array<{ file: string; updatedAt: string }>;
+  /** Raw lines with text but no "file" field, filled with "<source>:<line number>". */
+  filledFileFields: number;
   /** True when there was no raw/ to refine from; nothing was read or written. */
   rawMissing: boolean;
 }
@@ -164,6 +166,7 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     unknownFiles: [],
     notUpdatedRaw: [],
     rawMissing: false,
+    filledFileFields: 0,
   };
 
   if (!existsSync(rawDir)) {
@@ -182,8 +185,10 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
   const rawFiles = readdirSync(rawDir).filter((f) => f.endsWith(".jsonl")).sort();
 
   for (const file of rawFiles) {
-    const lines = readTextFile(join(rawDir, file)).split("\n").filter((l) => l.trim());
-    for (const line of lines) {
+    const lines = readTextFile(join(rawDir, file)).split("\n");
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (!line.trim()) continue;
       let row: any;
       try {
         row = JSON.parse(line);
@@ -201,8 +206,22 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
         result.skippedEntries++;
         continue;
       }
+      // A hand-made or older raw line may lack the bookkeeping fields. Fill
+      // them so the line is refined instead of crashing the run: the file
+      // becomes "<source>:<line number>", a missing session id is empty.
+      if (typeof row.file !== "string" || !row.file) {
+        const sourceName = typeof row.source === "string" && row.source ? row.source : file.replace(/\.jsonl$/, "");
+        row.file = `${sourceName}:${index + 1}`;
+        result.filledFileFields++;
+      }
+      if (typeof row.sessionId === "number") row.sessionId = String(row.sessionId);
+      if (typeof row.sessionId !== "string") row.sessionId = "";
+      if (typeof row.timestamp !== "string") row.timestamp = "";
       allEntries.push(row as CorpusEntry);
     }
+  }
+  if (result.filledFileFields > 0) {
+    console.log(`  ${result.filledFileFields} raw line(s) had no "file" field; filled with <source>:<line number>`);
   }
 
   // Say which raw files the latest ingest did not refresh, so older corpus
