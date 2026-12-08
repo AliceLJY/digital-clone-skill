@@ -512,6 +512,28 @@ describe("round 3: English addresses with mixed case, and prose that only looks 
   });
 });
 
+describe("round 3: more Chinese address forms", () => {
+  test.each([
+    ["a numbered 一道 road", "某某市某某区某某南一道8号", "[ADDRESS_REDACTED]"],
+    ["甲 before the house number", "某某市某某区某某大街甲6号", "[ADDRESS_REDACTED]"],
+    ["a house number in Chinese numerals", "某某市某某区某某路八十八号", "[ADDRESS_REDACTED]"],
+    ["a direction after 大道", "某某区某某大道中99号", "[ADDRESS_REDACTED]"],
+    ["a lettered building with a room number", "某某市某某路103号某某广场A座1201", "[ADDRESS_REDACTED]"],
+    ["a room number right after 栋", "某某市某某路12号大院3栋402", "[ADDRESS_REDACTED]"],
+    ["traditional characters", "某某市某某區某某路103號", "[ADDRESS_REDACTED]"],
+    ["和平街 at the start still a road", "和平街12号", "[ADDRESS_REDACTED]"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a bus route number", "门口公交线路1号车改道了"],
+    ["思路 after a house-number-like word and 和", "思路1号和思路2号不同"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
   test.each([
     ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],

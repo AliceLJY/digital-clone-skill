@@ -301,23 +301,35 @@ const EN_MIXED_NAME_WORD = `(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_ST
 // With no administrative unit only the road name and house number are
 // redacted, so "超市旁边的小吃店搬到和平街12号了" keeps "超市旁边的小吃店搬到".
 // Every step looks at a bounded number of characters, so the rule is linear.
-const CN_ROAD_SUFFIX = /(?:大街|大道|胡同|路|街|巷|弄)/g;
+// 一道/二道 ... are numbered roads (高新南一道).
+const CN_ROAD_SUFFIX = /(?:大街|大道|胡同|[一二三四五六七八九十]道|路|街|巷|弄)/g;
+/** Chinese numerals for a house number written in words (八十八号). */
+const CN_NUMERAL = "[一二三四五六七八九十百零〇两]";
 const CN_SP = "[ \\t]?";
 const CN_NOT_FUNCTION = "(?![的在到旁了是和与])";
 const CN_HOUSE_NUMBER = new RegExp(
+  // Optional direction after the road (皇后大道中 99 号).
+  `(?:[东南西北中]${CN_SP}(?=${D}|${CN_NUMERAL}|[甲乙丙丁]))?` +
   // Optional lane or section: 路 12 弄 / 路 3 巷 / 路 二段 / 路 2 段.
   `${CN_SP}(?:(?:${D}{1,5}|[一二三四五六七八九十]{1,3})${CN_SP}(?:弄|巷|段)${CN_SP})?` +
-    // House number, with an optional space before 号; not a metro line (2号线).
-    `${D}{1,5}(?:[-之]${D}{1,5})?${CN_SP}号(?!线)(?:大院|院)?` +
-    // Optional estate name, then building / unit / room numbers.
-    `(?:${CN_SP}(?:${CN_NOT_FUNCTION}${CJK}){0,10}?(?:${CN_SP}${D}{1,5}${CN_SP}(?:号楼|号院|栋|幢|座|单元|室|层|楼|号|户)){1,6})?`,
+    // House number: digits or Chinese numerals, optionally after 甲/乙/丙/丁,
+    // with an optional space before 号 (or traditional 號); not a metro line
+    // (2号线) or a bus or vehicle (1号车).
+    `(?:[甲乙丙丁]${CN_SP})?(?:${D}{1,5}|${CN_NUMERAL}{1,6})(?:[-之]${D}{1,5})?${CN_SP}[号號](?![线綫车車])(?:大院|院)?` +
+    // Optional estate name, then building / unit / room numbers; a building
+    // may be a letter (A座), and a room number may follow 栋/座 directly
+    // (A座1201, 3栋402).
+    `(?:${CN_SP}(?:${CN_NOT_FUNCTION}${CJK}){0,10}?(?:${CN_SP}(?:${D}{1,5}|[A-Za-z])${CN_SP}(?:号楼|號樓|号院|栋|棟|幢|座|单元|單元|室|层|層|楼|樓|号|號|户|戶)){1,6}` +
+    `(?:(?<=[栋棟幢座元])${D}{2,5}(?![0-9\\uFF10-\\uFF19年月日元个])室?)?)?`,
   "y",
 );
-const CN_ADMIN_SUFFIXES = ["特别行政区", "自治区", "自治州", "地区", "省", "市", "区", "县", "镇", "旗", "盟"];
+const CN_ADMIN_SUFFIXES = [
+  "特别行政区", "特別行政區", "自治区", "自治區", "自治州", "地区", "地區", "省", "市", "区", "區", "县", "縣", "镇", "鎮", "旗", "盟",
+];
 /** Characters that end an administrative unit; never part of a road name. */
-const CN_ADMIN_SUFFIX_CHARS = new Set("省市区县镇旗盟");
-/** Function words that end a road name when walking back. */
-const CN_FUNCTION_ROAD = new Set("的在到旁了是去住从把被给我你他她它这那们个吗呢吧啊于");
+const CN_ADMIN_SUFFIX_CHARS = new Set("省市区區县縣镇鎮旗盟");
+/** Function words that end a road name when walking back (号: "思路1号和思路2号"). */
+const CN_FUNCTION_ROAD = new Set("的在到旁了是去住从把被给我你他她它这那们个吗呢吧啊于号號");
 /** Function words that end an administrative unit's name when walking back. */
 const CN_FUNCTION_ADMIN = new Set([...CN_FUNCTION_ROAD, ..."和与及或就也都还又着过向往对跟"]);
 const isCjk = (ch: string | undefined) => ch !== undefined && /[㐀-鿿]/.test(ch);
@@ -333,6 +345,9 @@ function cnRoadNameStart(text: string, suffixAt: number): number {
     if (!isCjk(ch) || CN_FUNCTION_ROAD.has(ch) || CN_ADMIN_SUFFIX_CHARS.has(ch)) break;
     i--;
   }
+  // "1号和思路2号": after a house number, 和/与/及 joins two things and does
+  // not start a road name (和平街 at the start of a phrase still does).
+  if (i < suffixAt && "和与及".includes(text[i]) && i > 0 && "号號".includes(text[i - 1])) i++;
   return suffixAt - i >= 2 ? i : -1;
 }
 

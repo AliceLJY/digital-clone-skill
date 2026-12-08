@@ -36,11 +36,8 @@ const KNOWN_GAPS = new Set<string>([
   "card-r12", "card-r13",
   // 手机号：不该打被打（1）
   "phone-k14",
-  // 中文地址：该打没打（8）
-  "cn-addr-r10", "cn-addr-r11", "cn-addr-r12", "cn-addr-r13", "cn-addr-r18", "cn-addr-r25",
-  "cn-addr-r26", "cn-addr-r28",
-  // 中文地址：不该打被打（2）
-  "cn-addr-k08", "cn-addr-k09",
+  // 中文地址：该打没打（2）
+  "cn-addr-r25", "cn-addr-r26",
   // 密码：该打没打（6）
   "password-r15", "password-r16", "password-r17", "password-r22", "password-r23", "password-r24",
   // 密码：不该打被打（2）
