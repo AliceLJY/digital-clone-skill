@@ -85,6 +85,120 @@ function runBun(cwd: string, args: string[]) {
   return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
+/**
+ * Start the real server in `cwd` (fresh HOME) and send the requests one at a
+ * time over stdin, each after the reply to the one before. Returns every line
+ * the server wrote to stdout, and its stderr.
+ */
+async function serve(cwd: string, requests: Array<{ id: number; method: string; params?: unknown }>) {
+  const home = join(cwd, "..", "home");
+  mkdirSync(home, { recursive: true });
+  const proc = Bun.spawn([process.execPath, MCP_SERVER], {
+    cwd,
+    env: { PATH: process.env.PATH ?? "", HOME: home },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  const lines: string[] = [];
+  let pending = "";
+  let seen = 0;
+  /** Read until a line that parses as the reply with this id has arrived. */
+  async function replyTo(id: number): Promise<void> {
+    for (;;) {
+      for (; seen < lines.length; seen++) {
+        try {
+          if (JSON.parse(lines[seen]).id === id) {
+            seen++;
+            return;
+          }
+        } catch { /* not JSON: kept in `lines` for the caller to judge */ }
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`server closed stdout before replying to request ${id}`);
+      pending += decoder.decode(value, { stream: true });
+      const parts = pending.split("\n");
+      pending = parts.pop()!;
+      lines.push(...parts);
+    }
+  }
+  const send = (message: unknown) => {
+    proc.stdin.write(JSON.stringify(message) + "\n");
+    proc.stdin.flush();
+  };
+  const timer = setTimeout(() => proc.kill(), 20_000);
+  try {
+    for (const request of requests) {
+      send({ jsonrpc: "2.0", ...request });
+      await replyTo(request.id);
+      if (request.method === "initialize") send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    }
+    proc.stdin.end();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+    }
+    lines.push(...pending.split("\n").filter((line) => line !== ""));
+    const stderr = await new Response(proc.stderr).text();
+    return { lines, stderr, code: await proc.exited };
+  } finally {
+    clearTimeout(timer);
+    proc.kill();
+  }
+}
+
+describe("mcp-server over stdio", () => {
+  test("stdout holds only JSON-RPC messages while ingest, refine and readiness run; every tool is listed", async () => {
+    const { root, config } = articlesSetup();
+    const cwd = join(root, "cwd");
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "config.json"), JSON.stringify(config), "utf-8");
+
+    const call = (id: number, name: string, args: Record<string, unknown> = {}) =>
+      ({ id, method: "tools/call", params: { name, arguments: args } });
+    const run = await serve(cwd, [
+      { id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
+      { id: 2, method: "tools/list" },
+      call(3, "clone_ingest", { source: "articles" }),
+      call(4, "clone_refine"),
+      call(5, "clone_corpus_readiness"),
+    ]);
+
+    // Every stdout line is a JSON-RPC message: no progress text in between.
+    const replies = run.lines.map((line) => {
+      let message: any;
+      expect(() => { message = JSON.parse(line); }, `not JSON on stdout: ${line}`).not.toThrow();
+      expect(message.jsonrpc).toBe("2.0");
+      return message;
+    });
+    expect(replies.map((reply) => reply.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(run.code).toBe(0);
+
+    expect(replies[1].result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      "clone_corpus_readiness",
+      "clone_ingest",
+      "clone_quality",
+      "clone_read_corpus",
+      "clone_refine",
+      "clone_stats",
+    ]);
+
+    // The tools did run, with the schema defaults filled in by the server.
+    const textOfReply = (reply: any) => reply.result.content.map((c: { text: string }) => c.text).join("\n");
+    expect(replies[2].result.isError).toBeUndefined();
+    expect(textOfReply(replies[2])).toContain("Ingest complete: 1 files, 1 entries");
+    expect(textOfReply(replies[3])).toContain("Refine complete: 1 → 1 entries");
+    expect(textOfReply(replies[4])).toContain("Volume: 1 entries");
+
+    // The progress lines went to stderr instead.
+    expect(run.stderr).toContain("articles: 1 files, 1 entries");
+    expect(run.stderr).toContain("Raw entries: 1");
+  });
+});
+
 describe("mcp-server module", () => {
   test("importing it reads no config, starts no server and prints nothing", () => {
     const root = tempDir();

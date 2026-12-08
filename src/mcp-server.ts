@@ -8,7 +8,8 @@
  *
  * Importing this module has no side effects: it neither reads config.json nor
  * starts a server. The server starts only when the file is run directly
- * (`bun run src/mcp-server.ts`), and config is read at that point. The tool
+ * (`bun run src/mcp-server.ts`), and config is read at that point. From then
+ * on console.log writes to stderr, so stdout holds only protocol messages. The tool
  * handlers are exported so tests can call them without a server.
  */
 
@@ -366,6 +367,9 @@ export async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  // stdout carries the protocol and nothing else: ingest and refine print their
+  // progress with console.log, so from here on that goes to stderr.
+  console.log = (...args: unknown[]) => console.error(...args);
   const server = createServer(getConfig);
   await server.connect(new StdioServerTransport());
 }
