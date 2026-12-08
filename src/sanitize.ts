@@ -419,13 +419,18 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   { regex: /\bsk_(?:live|test)_[A-Za-z0-9]{8,}\b/g, replacement: "[API_KEY_REDACTED]" },
   // JSON / dict style: "password": "VALUE", 'api_key': 'VALUE',
   // "Authorization": "Basic VALUE". The key must end in a secret word; only
-  // the value is replaced, the key, quotes and a Basic/Bearer word stay.
+  // the value is replaced, the key, quotes and a Basic/Bearer word stay. The
+  // value runs to its own closing quote: it may hold the other kind of quote
+  // and backslash escapes (\" and \\).
   // true / false / null and values already redacted are left alone.
   {
-    regex: /(["'])([A-Za-z0-9_.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|authorization)(?:[_-]?key)?)\1(\s*:\s*)(["'])((?:Basic|Bearer|Token)\s+)?([^"'\\\n]{4,500})\4/gi,
+    regex: /(["'])([A-Za-z0-9_.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|authorization)(?:[_-]?key)?)\1(\s*:\s*)(?:"((?:Basic|Bearer|Token)\s+)?((?:[^"\\\n]|\\.){4,500})"|'((?:Basic|Bearer|Token)\s+)?((?:[^'\\\n]|\\.){4,500})')/gi,
     replacement: "[SECRET_REDACTED]",
     redact: (match, groups) => {
-      const [keyQuote, key, colon, valueQuote, scheme = "", value] = groups;
+      const [keyQuote, key, colon, doubleScheme, doubleValue, singleScheme, singleValue] = groups;
+      const valueQuote = doubleValue !== undefined ? '"' : "'";
+      const scheme = (doubleValue !== undefined ? doubleScheme : singleScheme) ?? "";
+      const value = doubleValue ?? singleValue;
       if (/^(?:true|false|null|none|undefined)$/i.test(value) || value.includes("_REDACTED]")) return null;
       const label = /authorization/i.test(key) || scheme ? "[TOKEN_REDACTED]" : "[SECRET_REDACTED]";
       return `${keyQuote}${key}${keyQuote}${colon}${valueQuote}${scheme}${label}${valueQuote}`;

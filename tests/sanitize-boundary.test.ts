@@ -463,6 +463,17 @@ describe("round 3: four-digit windows inside a row of numbers", () => {
   });
 });
 
+describe("round 3: JSON values with escapes or the other kind of quote", () => {
+  test.each([
+    ["an escaped double quote", '{"password": "Fake\\"Pass0000", "user": "demo"}', '{"password": "[SECRET_REDACTED]", "user": "demo"}'],
+    ["a single quote inside double quotes", `{"password": "Fake'Pass0000", "user": "demo"}`, '{"password": "[SECRET_REDACTED]", "user": "demo"}'],
+    ["a double quote inside single quotes", `{'password': 'Fake"Pass0000', 'user': 'demo'}`, `{'password': '[SECRET_REDACTED]', 'user': 'demo'}`],
+    ["an escaped backslash right before the closing quote", '{"password": "FakePass0000\\\\", "user": "demo"}', '{"password": "[SECRET_REDACTED]", "user": "demo"}'],
+  ])("redacts only the value: %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+});
+
 describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
   test.each([
     ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],

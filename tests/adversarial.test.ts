@@ -64,8 +64,6 @@ const KNOWN_GAPS = new Set<string>([
   "ten-digit-k10",
   // 规则相互作用：不该打被打（2）
   "interplay-k07", "interplay-k08",
-  // JSON 值带反斜杠或另一种引号：该打没打（4）
-  "json-escape-r01", "json-escape-r02", "json-escape-r03", "json-escape-r04",
   // 英文地址大小写混合：该打没打（2）
   "en-addr-mixed-r01", "en-addr-mixed-r02",
   // 小写非地址句子：不该打被打（9）
