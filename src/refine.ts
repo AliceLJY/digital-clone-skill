@@ -341,7 +341,13 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     console.log(`  ${source}: ${userEntries.length} user / ${assistantEntries.length} assistant entries`);
   }
 
-  writeRefineManifest(workspaceDir, written);
+  // A listed file that could not be moved is still refine's own old output:
+  // it stays on the manifest so the next run tries again, instead of turning
+  // into a file "refine did not write" that is never cleaned up.
+  const stillListed = mover.failures
+    .map((failure) => failure.file.slice("refined/".length))
+    .filter((name) => manifest?.has(name));
+  writeRefineManifest(workspaceDir, new Set([...written, ...stillListed]));
 
   result.staleMoved = mover.moved.map((rel) => rel.slice("refined/".length));
   result.staleDir = mover.dir;

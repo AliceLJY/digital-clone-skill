@@ -199,6 +199,37 @@ describe("a file that cannot be moved", () => {
     expect(existsSync(join(workspace, "raw", "articles.jsonl"))).toBe(true);
   });
 
+  test("a refined file that could not be moved stays on the manifest, so the next run moves it", () => {
+    const workspace = tempDir();
+    mkdirSync(join(workspace, "raw"));
+    writeFileSync(join(workspace, "raw", "articles.jsonl"), rawLine(ARTICLE_TEXT) + "\n");
+    writeFileSync(join(workspace, "raw", "codex.jsonl"), rawLine("A made-up codex line, long enough to be kept.", "codex") + "\n");
+    quietly(() => refine(workspace));
+    expect(existsSync(join(workspace, "refined", "codex-user.md"))).toBe(true);
+
+    // The codex corpus is gone, but nothing can be moved: a plain file sits where .stale/ should be.
+    rmSync(join(workspace, "raw", "codex.jsonl"));
+    writeFileSync(join(workspace, STALE_DIR), "in the way");
+    const blocked = quietly(() => refine(workspace));
+    expect(blocked.moveFailures.map((f) => f.file)).toEqual(["refined/codex-user.md", "refined/codex.jsonl"]);
+    expect(existsSync(join(workspace, "refined", "codex-user.md"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(workspace, REFINE_MANIFEST), "utf-8")).files).toEqual([
+      "articles-user.md",
+      "articles.jsonl",
+      "codex-user.md",
+      "codex.jsonl",
+    ]);
+
+    // Once the obstacle is gone, the same files are moved as usual.
+    rmSync(join(workspace, STALE_DIR));
+    const retried = quietly(() => refine(workspace));
+    expect(retried.moveFailures).toEqual([]);
+    expect(retried.staleMoved).toEqual(["codex-user.md", "codex.jsonl"]);
+    expect(retried.unknownFiles).toEqual([]);
+    expect(readdirSync(join(workspace, "refined")).sort()).toEqual(["articles-user.md", "articles.jsonl"]);
+    expect(JSON.parse(readFileSync(join(workspace, REFINE_MANIFEST), "utf-8")).files).toEqual(["articles-user.md", "articles.jsonl"]);
+  });
+
   test("a listed name that is now a directory is left in place, not counted as a failure", () => {
     const workspace = tempDir();
     mkdirSync(join(workspace, "raw"));
