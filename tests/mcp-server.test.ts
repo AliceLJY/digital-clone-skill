@@ -221,3 +221,130 @@ describe("mcp-server: config.json that cannot be used", () => {
     expect(() => handlers.clone_stats()).toThrow("something else");
   });
 });
+
+describe("mcp-server: ingest and refine notes carried into the tool result", () => {
+  /** No absolute path into the test's temp root may appear in a tool result. */
+  function expectNoAbsolutePaths(message: string, root: string) {
+    expect(message).not.toContain(root);
+    expect(message).not.toContain(tmpdir());
+  }
+
+  test("ingest: a source disabled after an earlier run is moved to .stale/ and the result says where", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    refineTool(config, { skip_sanitize: false });
+
+    config.sources.articles.enabled = false;
+    const result = ingestTool(config, { source: "articles", no_raw: false });
+    const message = textOf(result);
+    expect(result.isError).toBeUndefined();
+    expect(message).toMatch(
+      /^Moved 3 old file\(s\) to \.stale\/[^ ]+ \(move them back to undo\): raw\/articles\.jsonl, refined\/articles-user\.md, refined\/articles\.jsonl$/m,
+    );
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("ingest: a source that could not be read keeps its earlier entries, in the CLI's words", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+
+    config.sources.articles.path = join(root, "gone");
+    const message = textOf(ingestTool(config, { source: "articles", no_raw: false }));
+    expect(message).toContain("Not read this run: articles (articles: directory not found: ");
+    expect(message).toContain("); kept the 1 entries from an earlier ingest");
+  });
+
+  test("ingest: a partly read source names where the earlier raw file was kept, relative to the workspace", () => {
+    const { root, config, articles } = articlesSetup();
+    writeFileSync(join(articles, "second.md"), ARTICLE.replace("一篇", "第二篇"), "utf-8");
+    ingestTool(config, { source: "articles", no_raw: false });
+
+    // The second article can no longer be read: a directory now has its name.
+    rmSync(join(articles, "second.md"));
+    mkdirSync(join(articles, "second.md"));
+    const message = textOf(ingestTool(config, { source: "articles", no_raw: false }));
+    expect(message).toMatch(
+      /^Partly read: articles \(1 file\(s\) could not be read\); the earlier raw\/articles\.jsonl is kept at \.stale\/[^ ]+\/raw\/articles\.jsonl$/m,
+    );
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("ingest: skipped malformed lines are reported per source", () => {
+    const root = tempDir();
+    const sessions = join(root, "codex");
+    mkdirSync(sessions);
+    const said = (msg: string) => JSON.stringify({ type: "event_msg", timestamp: "2026-01-01T00:00:00Z", payload: { type: "user_message", message: msg } });
+    writeFileSync(join(sessions, "rollout.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { id: "fixture-session" } }),
+      said("A synthetic message long enough to keep in the corpus."),
+      "{ this line is not json",
+      said("Another synthetic message, also long enough to keep."),
+    ].join("\n") + "\n", "utf-8");
+    const config: CloneConfig = {
+      target: "",
+      mode: "self",
+      workspace: join(root, "ws"),
+      sources: { ...disabledSources(), codex: { path: sessions, enabled: true } },
+    };
+    const message = textOf(ingestTool(config, { source: "codex", no_raw: false }));
+    expect(message).toContain("  codex: 1 files, 2 entries (1 errors)\n  codex: skipped 1 malformed line(s)");
+  });
+
+  test("ingest: a file that could not be moved is listed and the result is an error, like the CLI's exit code", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    // .stale cannot be created: a regular file has its name.
+    writeFileSync(join(config.workspace, ".stale"), "in the way", "utf-8");
+
+    config.sources.articles.enabled = false;
+    const result = ingestTool(config, { source: "articles", no_raw: false });
+    const message = textOf(result);
+    expect(result.isError).toBe(true);
+    expect(message).toContain("Could not move 1 file(s); they are still in place:\n  raw/articles.jsonl: ");
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("refine: skipped raw lines and moved refined files are reported", () => {
+    const { root, config } = articlesSetup();
+    ingestTool(config, { source: "articles", no_raw: false });
+    refineTool(config, { skip_sanitize: false });
+
+    // Raw now holds only a codex entry, a line that is not JSON and one with no plain source.
+    const rawDir = join(config.workspace, "raw");
+    rmSync(join(rawDir, "articles.jsonl"));
+    writeFileSync(join(rawDir, "codex.jsonl"), [
+      JSON.stringify({ text: "A synthetic codex line long enough to keep.", role: "user", source: "codex", file: "a" }),
+      "{ not json",
+      JSON.stringify({ text: "A line whose source is not a plain name.", role: "user", source: "../x", file: "b" }),
+    ].join("\n") + "\n", "utf-8");
+    // A listed refined file replaced by a directory is left in place.
+    rmSync(join(config.workspace, "refined", "articles-user.md"));
+    mkdirSync(join(config.workspace, "refined", "articles-user.md"));
+
+    const result = refineTool(config, { skip_sanitize: false });
+    const message = textOf(result);
+    expect(result.isError).toBeUndefined();
+    expect(message).toContain("Skipped 1 raw line(s) that were not JSON or had no text");
+    expect(message).toContain('Skipped 1 raw line(s) whose "source" is missing or not a plain name (letters, digits, - and _ only)');
+    expect(message).toMatch(/^Moved 1 old file\(s\) to \.stale\/[^ ]+ \(move them back to undo\): refined\/articles\.jsonl$/m);
+    expect(message).toContain("Left in place (not regular files): refined/articles-user.md");
+    expectNoAbsolutePaths(message, root);
+  });
+
+  test("a clean run adds no extra lines", () => {
+    const { config } = articlesSetup();
+    expect(textOf(ingestTool(config, { source: "articles", no_raw: false }))).toBe([
+      "Ingest complete: 1 files, 1 entries",
+      "Sensitive values redacted before write: 0",
+      "Sanitized pre-refinement output: raw",
+      "",
+      "By source:",
+      "  articles: 1 files, 1 entries",
+    ].join("\n"));
+    expect(textOf(refineTool(config, { skip_sanitize: false }))).toBe([
+      "Refine complete: 1 → 1 entries",
+      "Duplicates removed: 0",
+      "PII redacted: 0",
+    ].join("\n"));
+  });
+});

@@ -20,7 +20,8 @@ import { ingest } from "./ingest.js";
 import { refine } from "./refine.js";
 import { assessCorpusReadiness, type CorpusReadinessReport } from "./readiness.js";
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import type { MoveFailure } from "./stale.js";
 
 /** What every tool handler returns. */
 export interface ToolResult {
@@ -45,37 +46,118 @@ export function lazyConfig(load: () => CloneConfig = () => loadConfig()): Config
   return () => (cached ??= load());
 }
 
+/** `path` relative to the workspace, with forward slashes. */
+function inWorkspace(workspace: string, path: string): string {
+  return (relative(workspace, path) || ".").split(sep).join("/");
+}
+
+/** Replace the workspace prefix in free text (e.g. an OS error message) so only relative paths remain. */
+function stripWorkspace(workspace: string, value: string): string {
+  let out = value;
+  for (const prefix of new Set([resolve(workspace) + sep, join(workspace, sep)])) {
+    out = out.split(prefix).join("");
+  }
+  return out;
+}
+
+/**
+ * The CLI's lines about files moved to `.stale/`, files left in place and
+ * files that could not be moved (see reportMoves in cli.ts), with paths
+ * relative to the workspace. Returns true when a file could not be moved,
+ * which makes the CLI exit non-zero.
+ */
+function moveLines(
+  workspace: string,
+  lines: string[],
+  staleDir: string | null,
+  moved: string[],
+  failed: MoveFailure[],
+  left: MoveFailure[],
+): boolean {
+  if (staleDir) {
+    lines.push(`Moved ${moved.length} old file(s) to ${inWorkspace(workspace, staleDir)} (move them back to undo): ${moved.join(", ")}`);
+  }
+  if (left.length > 0) {
+    lines.push(`Left in place (not regular files): ${left.map((p) => p.file).join(", ")}`);
+  }
+  if (failed.length > 0) {
+    lines.push(`Could not move ${failed.length} file(s); they are still in place:`);
+    for (const p of failed) lines.push(`  ${p.file}: ${stripWorkspace(workspace, p.reason)}`);
+  }
+  return failed.length > 0;
+}
+
 export type IngestSource = "cc" | "codex" | "gemini" | "memory" | "articles" | "all";
 
 // --- clone_ingest ---
 export function ingestTool(config: CloneConfig, args: { source: IngestSource; no_raw: boolean }): ToolResult {
   const { source, no_raw } = args;
   const summary = ingest(config, source, { writeRaw: !no_raw });
+  const ws = config.workspace;
   const lines = [
     `Ingest complete: ${summary.totalFiles} files, ${summary.totalEntries} entries`,
     `Sensitive values redacted before write: ${summary.sensitiveValuesRedacted}`,
     summary.rawArtifactsWritten
-      ? `Sanitized pre-refinement output: ${summary.outputDir}`
+      ? `Sanitized pre-refinement output: ${inWorkspace(ws, summary.outputDir)}`
       : no_raw
         ? "Raw artifacts: not written (no_raw=true)"
         : "Raw artifacts: not written (no entries)",
+  ];
+  // Same wording as the CLI's ingest command.
+  for (const kept of summary.carriedOver) {
+    lines.push(`Not read this run: ${kept.source} (${stripWorkspace(ws, kept.reason)}); kept the ${kept.entries} entries from an earlier ingest`);
+  }
+  for (const part of summary.partialReads) {
+    lines.push(part.earlierRaw
+      ? `Partly read: ${part.source} (${part.unreadFiles} file(s) could not be read); the earlier raw/${part.source}.jsonl is kept at ${inWorkspace(ws, part.earlierRaw)}`
+      : `Partly read: ${part.source} (${part.unreadFiles} file(s) could not be read); raw/${part.source}.jsonl holds only what was read`);
+  }
+  const moveFailed = moveLines(
+    ws,
+    lines,
+    summary.staleDir,
+    [...summary.staleRawMoved.map((f) => `raw/${f}`), ...summary.staleRefinedMoved.map((f) => `refined/${f}`)],
+    summary.moveFailures,
+    summary.leftInPlace,
+  );
+  lines.push(
     "",
     "By source:",
-    ...Object.entries(summary.sources).map(([src, data]) =>
+    ...Object.entries(summary.sources).flatMap(([src, data]) => [
       `  ${src}: ${data.files} files, ${data.entries} entries${data.errors.length > 0 ? ` (${data.errors.length} errors)` : ""}`,
-    ),
-  ];
-  return text(lines.join("\n"));
+      ...(data.skippedLines > 0 ? [`  ${src}: skipped ${data.skippedLines} malformed line(s)`] : []),
+    ]),
+  );
+  const result = text(lines.join("\n"));
+  return moveFailed ? { ...result, isError: true } : result;
 }
 
 // --- clone_refine ---
 export function refineTool(config: CloneConfig, args: { skip_sanitize: boolean }): ToolResult {
-  const result = refine(config.workspace, { skipSanitize: args.skip_sanitize });
-  return text([
+  const ws = config.workspace;
+  const result = refine(ws, { skipSanitize: args.skip_sanitize });
+  const lines = [
     `Refine complete: ${result.totalInput} → ${result.totalOutput} entries`,
     `Duplicates removed: ${result.duplicatesRemoved}`,
     `PII redacted: ${result.piiRedacted}`,
-  ].join("\n"));
+  ];
+  // Same wording as refine prints on the command line.
+  if (result.skippedEntries > 0) {
+    lines.push(`Skipped ${result.skippedEntries} raw line(s) that were not JSON or had no text`);
+  }
+  if (result.invalidSourceEntries > 0) {
+    lines.push(`Skipped ${result.invalidSourceEntries} raw line(s) whose "source" is missing or not a plain name (letters, digits, - and _ only)`);
+  }
+  const moveFailed = moveLines(
+    ws,
+    lines,
+    result.staleDir,
+    result.staleMoved.map((f) => `refined/${f}`),
+    result.moveFailures,
+    result.leftInPlace,
+  );
+  const out = text(lines.join("\n"));
+  return moveFailed ? { ...out, isError: true } : out;
 }
 
 function readinessText(report: CorpusReadinessReport): string {
