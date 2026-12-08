@@ -120,6 +120,7 @@ program
     if (opts.readinessOnly || opts.qualityOnly) {
       console.log("Assessing corpus readiness...\n");
       const report = assessCorpusReadiness(config.workspace);
+      printReadinessCounts(report);
       console.log(`\nCorpus readiness: ${report.readiness.toUpperCase()}`);
       console.log(`Report: ${config.workspace}/${CORPUS_READINESS_REPORT}`);
       return;
@@ -152,6 +153,7 @@ program
     console.log("Assessing corpus readiness...\n");
     const report = assessCorpusReadiness(config.workspace);
     console.log(`Volume: ${report.volume.totalEntries} entries, ~${report.volume.totalTokensEstimate.toLocaleString()} tokens`);
+    printReadinessCounts(report);
     console.log(`First-hand share: ${(report.purity.ratio * 100).toFixed(1)}%`);
     console.log(`Coverage: ${report.coverage.topicCount} topics`);
     console.log(`Date range: ${report.recency.dateRange}`);
@@ -335,6 +337,12 @@ program
     console.log(`  精炼: ${refinedDir}`);
     console.log(`\n📤 下一步: 将 refined/ 文件（排除 *-assistant.md）上传到分身语料库`);
   });
+
+/** What readiness left out of the count, so the totals can be checked. */
+function printReadinessCounts(report: ReturnType<typeof assessCorpusReadiness>) {
+  console.log(`Duplicates ignored: ${report.volume.duplicatesIgnored}`);
+  console.log(`Skipped lines (not JSON or no text): ${report.volume.skippedEntries}`);
+}
 
 /**
  * Say where moved-away files went and which could not be moved. Any file that

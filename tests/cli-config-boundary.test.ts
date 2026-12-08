@@ -324,3 +324,20 @@ describe("output location", () => {
     expect(JSON.parse(readFileSync(join(box.cwd, "config.json"), "utf-8"))).toMatchObject({ target: "另一个合成人物", mode: "self" });
   });
 });
+
+describe("readiness output", () => {
+  test("prints how many duplicates were ignored and how many lines were skipped", () => {
+    const box = sandbox();
+    const workspace = join(box.root, "ws");
+    mkdirSync(join(workspace, "refined"), { recursive: true });
+    const row = JSON.stringify({ text: ARTICLE, role: "user", timestamp: "", sessionId: "", source: "articles", file: "a.md" });
+    writeFileSync(join(workspace, "refined", "articles.jsonl"), [row, row, row, "{ not json", JSON.stringify({ role: "user" })].join("\n") + "\n");
+    writeConfig(box, { workspace, sources: disabledSources() });
+    for (const args of [["readiness"], ["refine", "--readiness-only"]]) {
+      const run = clone(box, args);
+      expect(run.code).toBe(0);
+      expect(run.stdout).toContain("Duplicates ignored: 2");
+      expect(run.stdout).toContain("Skipped lines (not JSON or no text): 2");
+    }
+  });
+});
