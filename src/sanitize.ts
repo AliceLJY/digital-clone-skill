@@ -180,7 +180,8 @@ const STREET_SUFFIX_ALT = STREET_SUFFIXES.flatMap((s) => [s, s.toLowerCase(), s.
 // sentence in front of it:
 //
 // 1. Find a road suffix (路/街/巷/弄/大街/大道/胡同) followed by a house number
-//    ending in 号, with optional building/unit/room parts after it.
+//    ending in 号 (optionally after a lane or section: 12 弄, 二段), then an
+//    optional estate name and building/unit/room parts (3栋2单元501室).
 // 2. Walk back from the suffix over the road name: 2-10 Chinese characters,
 //    stopping at a function word (的/在/到/旁/了 ...) or at a character that ends
 //    an administrative unit (省/市/区/县/镇 ...).
@@ -192,8 +193,15 @@ const STREET_SUFFIX_ALT = STREET_SUFFIXES.flatMap((s) => [s, s.toLowerCase(), s.
 // redacted, so "超市旁边的小吃店搬到和平街12号了" keeps "超市旁边的小吃店搬到".
 // Every step looks at a bounded number of characters, so the rule is linear.
 const CN_ROAD_SUFFIX = /(?:大街|大道|胡同|路|街|巷|弄)/g;
+const CN_SP = "[ \\t]?";
+const CN_NOT_FUNCTION = "(?![的在到旁了是和与])";
 const CN_HOUSE_NUMBER = new RegExp(
-  `${D}{1,5}(?:[-之]${D}{1,5})?号(?:大院|院)?(?:${D}{1,5}(?:号楼|号院|栋|幢|座|单元|室|层|楼|号|户)){0,6}`,
+  // Optional lane or section: 路 12 弄 / 路 3 巷 / 路 二段 / 路 2 段.
+  `${CN_SP}(?:(?:${D}{1,5}|[一二三四五六七八九十]{1,3})${CN_SP}(?:弄|巷|段)${CN_SP})?` +
+    // House number, with an optional space before 号; not a metro line (2号线).
+    `${D}{1,5}(?:[-之]${D}{1,5})?${CN_SP}号(?!线)(?:大院|院)?` +
+    // Optional estate name, then building / unit / room numbers.
+    `(?:${CN_SP}(?:${CN_NOT_FUNCTION}${CJK}){0,10}?(?:${CN_SP}${D}{1,5}${CN_SP}(?:号楼|号院|栋|幢|座|单元|室|层|楼|号|户)){1,6})?`,
   "y",
 );
 const CN_ADMIN_SUFFIXES = ["特别行政区", "自治区", "自治州", "地区", "省", "市", "区", "县", "镇", "旗", "盟"];
@@ -206,7 +214,7 @@ const CN_FUNCTION_ADMIN = new Set([...CN_FUNCTION_ROAD, ..."和与及或就也�
 const isCjk = (ch: string | undefined) => ch !== undefined && /[㐀-鿿]/.test(ch);
 // Words that often stand right before an address in a sentence but do not
 // start any place name ("住在北京市..."); trimmed from the front of a match.
-const CN_LEADING_WORD = /^(?:我家|我们|我|住在|住|位于|搬到|寄到|送到|发到|去了|来到|到了|在|到|去|是|为|了|的)/;
+const CN_LEADING_WORD = /^(?:地址|我家|我们|我|住在|住|位于|搬到|寄到|送到|发到|去了|来到|到了|在|到|去|是|为|了|的)/;
 
 /** Start of the road name ending right before `suffixAt`, or -1 if there is none. */
 function cnRoadNameStart(text: string, suffixAt: number): number {

@@ -431,3 +431,24 @@ describe("round 2: Chinese addresses do not swallow the sentence in front", () =
     expect(redact(input)).toBe(input);
   });
 });
+
+describe("round 2: more Chinese address forms", () => {
+  test.each([
+    ["lane: 路 N 弄 M 号", "住在某某路 12 弄 3 号", "住在[ADDRESS_REDACTED]"],
+    ["lane with no spaces", "住在某某路12弄3号", "住在[ADDRESS_REDACTED]"],
+    ["section in Chinese numerals: 路 X 段 N 号", "地址某某路二段 8 号", "地址[ADDRESS_REDACTED]"],
+    ["section in digits", "某某路 3 段 18 号", "[ADDRESS_REDACTED]"],
+    ["space before 号", "住在某某路10 号", "住在[ADDRESS_REDACTED]"],
+    ["estate + building + unit + room", "某某路88号某某花园3栋2单元501室，谢谢", "[ADDRESS_REDACTED]，谢谢"],
+    ["estate with spaces", "某某路88号 某某小区 5 号楼 1 单元 302 室", "[ADDRESS_REDACTED]"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["metro line after a road", "坐到中山路2号线换乘"],
+    ["section with no house number", "某某路二段很堵"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
