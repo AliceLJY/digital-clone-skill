@@ -473,3 +473,27 @@ describe("round 2: JSON-style secret keys", () => {
     expect(redact(input)).toBe(input);
   });
 });
+
+describe("round 2: password forms", () => {
+  test.each([
+    ["space only between 密码 and the value", "密码 EXAMPLE0000", "[SECRET_REDACTED]"],
+    ["traditional 密碼 with colon", "密碼：EXAMPLE0000", "[SECRET_REDACTED]"],
+    ["traditional 密碼為", "密碼為 EXAMPLE0000", "[SECRET_REDACTED]"],
+    ["value followed by Chinese", "密码是abcd1234你记一下", "[SECRET_REDACTED]你记一下"],
+  ])("%s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a length rule", "密码为8-16位"],
+    ["a length rule with spaces", "密码为 8-16 位"],
+    ["密码长度", "密码长度至少8位"],
+    ["密码错误", "提示密码错误"],
+    ["密码学", "密码学很难"],
+    ["忘记密码", "忘记密码了"],
+    ["space form with no digit", "密码 abcdefg 不对"],
+    ["space form with a short number", "密码 2024 年改过"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});

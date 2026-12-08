@@ -334,11 +334,24 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
     regex: /\bapi[ _-]?key\b[ \t]+(?=[^\s"'`,;[\]]*\d)[^\s"'`,;[\]]{8,}/gi,
     replacement: "[SECRET_REDACTED]",
   },
-  // 密码：VALUE / 密码是 VALUE / 口令为 VALUE. The value is a run of 4+
-  // non-CJK characters, so "密码是不是太简单" is left alone.
+  // 密码：VALUE / 密码是 VALUE / 口令为 VALUE / 密碼為 VALUE / 密码 VALUE.
+  // Only a concrete value is redacted. A value is concrete when it is a run
+  // of 4+ non-Chinese characters (so "密码是不是太简单", "密码长度", "密码错误",
+  // "密码学" and "忘记密码" have no value at all) and is not a length rule:
+  // digits or a digit range followed by 位/个/字/次 ("密码为8-16位") and a bare
+  // range ("8-16") are not values. With only a space between the word and
+  // the value, the value must also have 6+ characters and contain a digit
+  // ("密码 abc 不对" is left alone).
   {
-    regex: /(?:密码|口令)\s*(?:[:：=]|是|为)\s*["'“]?[^\s\u3400-\u9fff"'“”，。、；;,[\]]{4,}["'”]?/g,
+    regex: /(?:密码|密碼|口令)(\s*(?:[:：=]|是|为|為)\s*|[ \t]+)["'“]?([^\s㐀-鿿"'“”，。、；;,[\]]{4,})["'”]?(?=([\s\S]?))/g,
     replacement: "[SECRET_REDACTED]",
+    redact: (_match, groups) => {
+      const [separator, value, next] = groups;
+      if (/^\d+(?:[-~～]\d+)?$/.test(value) && /^[位个字次]/.test(next)) return null;
+      if (/^\d+[-~～]\d+$/.test(value)) return null;
+      if (/^[ \t]+$/.test(separator) && (value.length < 6 || !/\d/.test(value))) return null;
+      return "[SECRET_REDACTED]";
+    },
   },
   // Email, including a fullwidth ＠, %40 in a URL and "[at]" / "(at)".
   {
