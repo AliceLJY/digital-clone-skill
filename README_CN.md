@@ -118,6 +118,7 @@ Kimi、Antigravity、ChatGPT 等工具没有内置解析器。把这些对话导
 - `ingest` 顺利读完某个来源、这次一条都没有时，把上次写的 `raw/<来源>.jsonl` 挪进 `.stale/`。来源设成 `"enabled": false` 时，它的 `raw/` 文件和由它生成的 `refined/` 文件一起挪进 `.stale/`，关掉一个来源就不会再把它的旧语料带进上传范围。
 - 某来源这次没读到（没写 `path`、目录不存在、不是目录，或者有读不了的文件或行、一条也没读出来）时，保留上次的 `raw/` 文件，并在输出里写明「本次没读到，沿用上次的 N 条」（英文输出为 not read this run … keeping the N entries）。之后 `refine` 会点名所有上一次 `ingest` 没更新的 `raw/` 文件。启用了却没写 `path` 的来源会在输出里点名，不再让整次运行报错退出。解析不了的行会跳过并计数。
 - `refine` 把上次自己写过、这次不再重写的文件挪进 `.stale/`；`refined/` 里不在它清单上的文件原样保留并点名。
+- 没有 `raw/` 时 `refine` 以非零状态退出，不动 `refined/`，并提示 `refined/` 里是上一次 refine 的旧内容。
 - `readiness` 对相同正文只算一次，同一条的多份拷贝不算更多语料。英文主题关键词按整词匹配。
 - workspace 同时就是 `articles` 目录时，`ingest` 不会把工具自己生成的 `corpus-readiness-report.md`、`test-cases.md`、`deploy-guide.md` 当语料读进去。
 - `verify-template` 不会覆盖已有的 `test-cases.md`（里面可能有你填的分数），要覆盖加 `--force`。

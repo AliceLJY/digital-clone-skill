@@ -119,6 +119,14 @@ program
 
     console.log("Refining corpus...\n");
     const result = refine(config.workspace, { skipSanitize: opts.skipSanitize });
+    if (result.rawMissing) {
+      console.error(`\nNothing refined: no raw/ in ${config.workspace}. Run ingest first.`);
+      if (existsSync(result.outputDir)) {
+        console.error(`refined/ was not updated; it still holds the output of an earlier refine.`);
+      }
+      process.exitCode = 1;
+      return;
+    }
     console.log(`\nDone: ${result.totalInput} → ${result.totalOutput} entries`);
     console.log(`Duplicates removed: ${result.duplicatesRemoved}`);
     console.log(`PII redacted: ${result.piiRedacted}`);

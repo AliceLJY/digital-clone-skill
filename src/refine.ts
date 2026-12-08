@@ -47,6 +47,8 @@ export interface RefineResult {
    * (the source was not read, or not part of that run). Refined as they are.
    */
   notUpdatedRaw: Array<{ file: string; updatedAt: string }>;
+  /** True when there was no raw/ to refine from; nothing was read or written. */
+  rawMissing: boolean;
 }
 
 /** Built-in sources (`<source>-user.md`, `<source>-assistant.md`, `<source>.jsonl` in refined/). */
@@ -147,7 +149,6 @@ function normalizeText(text: string): string {
 export function refine(workspaceDir: string, options: { skipSanitize?: boolean } = {}): RefineResult {
   const rawDir = join(workspaceDir, "raw");
   const refinedDir = join(workspaceDir, "refined");
-  mkdirSync(refinedDir, { recursive: true });
 
   const result: RefineResult = {
     totalInput: 0,
@@ -162,13 +163,19 @@ export function refine(workspaceDir: string, options: { skipSanitize?: boolean }
     leftInPlace: [],
     unknownFiles: [],
     notUpdatedRaw: [],
+    rawMissing: false,
   };
 
   if (!existsSync(rawDir)) {
     // Nothing to rebuild from, so earlier output is left as it is.
+    result.rawMissing = true;
     console.log("  No raw/ directory found. Run ingest first.");
+    if (existsSync(refinedDir)) {
+      console.log("  refined/ was not updated: what it holds is from an earlier refine, not from the current sources.");
+    }
     return result;
   }
+  mkdirSync(refinedDir, { recursive: true });
 
   // Read all raw entries
   const allEntries: CorpusEntry[] = [];

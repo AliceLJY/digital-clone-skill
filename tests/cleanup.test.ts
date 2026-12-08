@@ -68,6 +68,16 @@ function rawLine(text: string, source = "articles"): string {
   return JSON.stringify({ text, role: "user", timestamp: "", sessionId: "", source, file: "a.md" });
 }
 
+function cli(cwd: string, args: string[]) {
+  const result = Bun.spawnSync([process.execPath, CLI, ...args], {
+    cwd,
+    env: { PATH: process.env.PATH ?? "", HOME: cwd },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+}
+
 function staleFiles(workspace: string): string[] {
   const root = join(workspace, STALE_DIR);
   if (!existsSync(root)) return [];
@@ -177,15 +187,7 @@ describe("a file that cannot be moved", () => {
     writeFileSync(join(articles, "a.md"), ARTICLE_TEXT);
     const cwd = tempDir();
     writeFileSync(join(cwd, "config.json"), JSON.stringify(articlesConfig(workspace, articles)));
-    const run = (args: string[]) => {
-      const result = Bun.spawnSync([process.execPath, CLI, ...args], {
-        cwd,
-        env: { PATH: process.env.PATH ?? "", HOME: cwd },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
-    };
+    const run = (args: string[]) => cli(cwd, args);
     expect(run(["ingest"]).code).toBe(0);
     rmSync(join(articles, "a.md"));
     // A plain file where .stale/ should be: nothing can be moved into it.
@@ -325,5 +327,27 @@ describe("disabled and unread sources", () => {
     quietly(() => ingest(config));
     const result = quietly(() => refine(workspace));
     expect(result.notUpdatedRaw.map((r) => r.file)).toEqual(["articles.jsonl"]);
+  });
+});
+
+describe("refine with no raw/", () => {
+  test("exits non-zero and says refined/ is old, without touching it", () => {
+    const workspace = tempDir();
+    const cwd = tempDir();
+    writeFileSync(join(cwd, "config.json"), JSON.stringify({ workspace, sources: sources() }));
+    mkdirSync(join(workspace, "refined"));
+    writeFileSync(join(workspace, "refined", "articles-user.md"), "from an earlier refine");
+    const run = cli(cwd, ["refine"]);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("refined/ was not updated");
+    expect(run.stdout).not.toContain("Done:");
+    expect(readFileSync(join(workspace, "refined", "articles-user.md"), "utf-8")).toBe("from an earlier refine");
+  });
+
+  test("creates nothing when there is no refined/ either", () => {
+    const workspace = tempDir();
+    const result = quietly(() => refine(workspace));
+    expect(result.rawMissing).toBe(true);
+    expect(readdirSync(workspace)).toEqual([]);
   });
 });

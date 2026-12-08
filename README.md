@@ -118,6 +118,7 @@ Set `CLONE_WORKSPACE` to pin the workspace to a fixed path shared between CLI an
 - `ingest` moves `raw/<source>.jsonl` to `.stale/` when that source is read without problems and now gives no entries. A source set to `"enabled": false` has its `raw/` file and the `refined/` files made from it moved to `.stale/`, so turning a source off takes its old corpus out of what you upload.
 - When a source could not be read this run (no `path`, directory missing, not a directory, or files or lines it could not read and no entries), its last `raw/` file is kept and the output says so: "not read this run … keeping the N entries". `refine` then names every `raw/` file the last `ingest` did not update. A source that is enabled with no `path` is named in the output instead of stopping the run. Lines that cannot be parsed are skipped and counted.
 - `refine` moves to `.stale/` the files it wrote last time that this run does not rewrite. Files in `refined/` that are not on its list are left in place and named.
+- `refine` with no `raw/` exits non-zero and leaves `refined/` as it is; it says that what `refined/` holds is from an earlier refine.
 - `readiness` counts each distinct text once, so copies of one entry are not more corpus. English topic keywords match whole words only.
 - When the workspace is also the `articles` folder, `ingest` leaves out the tool's own `corpus-readiness-report.md`, `test-cases.md` and `deploy-guide.md`.
 - `verify-template` will not replace an existing `test-cases.md` (it may hold your scores); add `--force` to replace it.
