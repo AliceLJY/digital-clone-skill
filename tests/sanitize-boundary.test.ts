@@ -491,6 +491,27 @@ describe("round 3: 密码 with only a space before the value", () => {
   });
 });
 
+describe("round 3: English addresses with mixed case, and prose that only looks like one", () => {
+  test.each([
+    ["a capitalised name with a lowercase suffix", "45 Oak st", "[ADDRESS_REDACTED]"],
+    ["Main street", "lives at 123 Main street", "lives at [ADDRESS_REDACTED]"],
+    ["lowercase after at", "lives at 123 main street", "lives at [ADDRESS_REDACTED]"],
+    ["lowercase after to", "ship to 42 oak ln please", "ship to [ADDRESS_REDACTED] please"],
+  ])("redacts %s", (_label, input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    ["a number after in", "in 24 main street fell"],
+    ["a year as the number", "2024 main street fell"],
+    ["a capitalised number word in front", "Chapter 2 The Road"],
+    ["a time unit as the name word", "5 pm road closes"],
+    ["a superlative as the name word", "3 worst road trips"],
+  ])("keeps %s", (_label, input) => {
+    expect(redact(input)).toBe(input);
+  });
+});
+
 describe("round 2: Chinese addresses do not swallow the sentence in front", () => {
   test.each([
     ["road and number with no city", "超市旁边的小吃店搬到和平街12号了", "超市旁边的小吃店搬到[ADDRESS_REDACTED]了"],

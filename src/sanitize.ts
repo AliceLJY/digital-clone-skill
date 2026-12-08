@@ -261,7 +261,29 @@ const EN_LOWER_STOPWORDS = [
   "street", "st", "avenue", "ave", "boulevard", "blvd", "road", "rd", "lane", "ln", "way", "drive",
   "dr", "court", "ct", "place", "pl", "terrace", "highway", "hwy", "lanes", "roads", "streets",
 ];
-const EN_LOWER_NAME_WORD = `(?:\\d{1,3}(?:st|nd|rd|th)|(?!(?:${EN_LOWER_STOPWORDS.join("|")})\\b)[a-z]{2,20})`;
+/**
+ * Words that, right before a number, show it is not a house number: a year
+ * or a time ("in 2024", "after 5"), a rank ("top 10"), a version or a
+ * chapter ("version 2", "Step 1"), a count ("bought 2", "need 10").
+ */
+const EN_NUMBER_LEAD_STOPWORDS = [
+  "in", "on", "by", "since", "after", "before", "until", "till", "from", "the", "a", "an", "top",
+  "version", "v", "chapter", "step", "page", "part", "level", "season", "episode",
+  "need", "needs", "bought", "buy", "have", "has", "had", "about", "around", "than", "only", "just",
+  "all", "every", "each", "last", "next", "first", "for", "of", "with",
+];
+/** Not a house number: one of the words above in front, or a year 1900-2099. */
+/** A word matched in any letter case, for rules whose regex is case-sensitive. */
+const anyCase = (word: string) => [...word].map((ch) => `[${ch.toUpperCase()}${ch.toLowerCase()}]`).join("");
+const EN_HOUSE_NUMBER_START = `(?<!\\b(?:${EN_NUMBER_LEAD_STOPWORDS.map(anyCase).join("|")})[ \\t]+)\\b(?!(?:19|20)\\d\\d\\b)`;
+/** Words that never name a street in an address whose suffix is lowercase. */
+const EN_LOWER_EXTRA_STOPWORDS = [
+  "am", "pm", "kb", "mb", "gb", "tb", "kbps", "mbps", "gbps", "mph", "best", "worst", "most", "least",
+  "dead", "angry", "men", "women", "people", "dirt", "beta", "alpha", "network", "high",
+];
+const EN_LOWER_NAME_WORD = `(?:\\d{1,3}(?:st|nd|rd|th)|(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_STOPWORDS].join("|")})\\b)[a-z]{2,20})`;
+/** A capitalised name word before a lowercase suffix ("45 Oak st"); not a function word. */
+const EN_MIXED_NAME_WORD = `(?!(?:${[...EN_LOWER_STOPWORDS, ...EN_LOWER_EXTRA_STOPWORDS].join("|")})\\b)[A-Z][a-z]{1,19}`;
 
 // Chinese address, found from the road outwards so it never swallows the
 // sentence in front of it:
@@ -556,7 +578,7 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // "挂载了 2 个 Drive 盘" are left alone.
   {
     regex: new RegExp(
-      `\\b\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_CAPITALISED})\\b\\.?`,
+      `${EN_HOUSE_NUMBER_START}\\d{1,5}[A-Za-z]?[ \\t]+(?:(?:[A-Z][A-Za-z'.-]*|\\d{1,3}(?:st|nd|rd|th)|${EN_ADDRESS_CJK_NAME})[ \\t]+){1,4}(?:${STREET_SUFFIX_CAPITALISED})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",
@@ -567,7 +589,16 @@ const SENSITIVE_PATTERNS: SensitiveRule[] = [
   // "the 2 lane road was closed" and "walked 3 blocks down the road" are not.
   {
     regex: new RegExp(
-      `\\b\\d{1,5}[a-z]?[ \\t]+${EN_LOWER_NAME_WORD}(?:[ \\t]+${EN_LOWER_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
+      `${EN_HOUSE_NUMBER_START}\\d{1,5}[a-z]?[ \\t]+${EN_LOWER_NAME_WORD}(?:[ \\t]+${EN_LOWER_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
+      "g",
+    ),
+    replacement: "[ADDRESS_REDACTED]",
+  },
+  // Capitalised name words with a lowercase strong suffix: "45 Oak st",
+  // "77 Elm avenue", "123 Main street".
+  {
+    regex: new RegExp(
+      `${EN_HOUSE_NUMBER_START}\\d{1,5}[A-Za-z]?[ \\t]+${EN_MIXED_NAME_WORD}(?:[ \\t]+${EN_MIXED_NAME_WORD})?[ \\t]+(?:${EN_LOWER_STRONG_SUFFIX})\\b\\.?`,
       "g",
     ),
     replacement: "[ADDRESS_REDACTED]",

@@ -51,24 +51,17 @@ const KNOWN_GAPS = new Set<string>([
   "basic-r08", "basic-r09",
   // 密钥：不该打被打（2）
   "key-k04", "key-k05",
-  // 英文地址：该打没打（13）
-  "en-addr-r08", "en-addr-r14", "en-addr-r16", "en-addr-r17", "en-addr-r19", "en-addr-r20",
-  "en-addr-r21", "en-addr-r22", "en-addr-r23", "en-addr-r24", "en-addr-r25", "en-addr-r26",
-  "en-addr-r27",
-  // 英文地址：不该打被打（14）
-  "en-addr-k07", "en-addr-k08", "en-addr-k09", "en-addr-k10", "en-addr-k11", "en-addr-k12",
-  "en-addr-k13", "en-addr-k14", "en-addr-k15", "en-addr-k16", "en-addr-k17", "en-addr-k24",
-  "en-addr-k25", "en-addr-k26",
+  // 英文地址：该打没打（12）
+  "en-addr-r14", "en-addr-r16", "en-addr-r17", "en-addr-r19", "en-addr-r20", "en-addr-r21",
+  "en-addr-r22", "en-addr-r23", "en-addr-r24", "en-addr-r25", "en-addr-r26", "en-addr-r27",
+  // 英文地址：不该打被打（7）
+  "en-addr-k10", "en-addr-k11", "en-addr-k12", "en-addr-k14", "en-addr-k15", "en-addr-k25",
+  "en-addr-k26",
   // 十位数：不该打被打（7）
   "ten-digit-k04", "ten-digit-k05", "ten-digit-k06", "ten-digit-k07", "ten-digit-k08", "ten-digit-k09",
   "ten-digit-k10",
   // 规则相互作用：不该打被打（2）
   "interplay-k07", "interplay-k08",
-  // 英文地址大小写混合：该打没打（2）
-  "en-addr-mixed-r01", "en-addr-mixed-r02",
-  // 小写非地址句子：不该打被打（9）
-  "lower-prose-k01", "lower-prose-k02", "lower-prose-k03", "lower-prose-k04", "lower-prose-k05", "lower-prose-k06",
-  "lower-prose-k07", "lower-prose-k08", "lower-prose-k09",
 ]);
 
 const redact = (text: string) => sanitizeSensitiveText(text).value;
